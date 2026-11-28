@@ -1,3 +1,4 @@
+import asyncio
 import io
 import sqlite3
 from datetime import datetime, timedelta, timezone
@@ -520,8 +521,25 @@ async def test_rbac_upload_and_resume_enforcement():
                 r_sup_upload = await client.post(
                     "/api/upload", files=_file_payload(), headers=sup_headers
                 )
-                assert r_sup_upload.status_code == 200
-                assert r_sup_upload.json()["status"] == "success"
+                assert r_sup_upload.status_code == 202
+                accepted = r_sup_upload.json()
+                assert accepted["status"] == "queued"
+                job_id = accepted["job_id"]
+
+                status_data = None
+                for _ in range(40):
+                    r_status = await client.get(
+                        f"/api/ingest/status/{job_id}", headers=sup_headers
+                    )
+                    assert r_status.status_code == 200
+                    status_data = r_status.json()
+                    if status_data["status"] in ("completed", "failed"):
+                        break
+                    await asyncio.sleep(0.05)
+
+                assert status_data is not None
+                assert status_data["status"] == "completed"
+                assert status_data["progress"] == 100
         finally:
             for uploaded in (Path("data/uploads/policy.txt"), Path("data/uploads/org_nexus/policy.txt")):
                 if uploaded.exists():

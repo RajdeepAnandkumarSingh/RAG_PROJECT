@@ -1,4 +1,5 @@
 import hashlib
+import json
 import logging
 import math
 import os
@@ -532,6 +533,24 @@ def init_auth_db(db_path: Optional[str] = None) -> None:
         _seed_default_tenant_presets(cursor, now_iso)
 
         cursor.execute(
+            """
+            CREATE TABLE IF NOT EXISTS ingest_jobs (
+                job_id TEXT PRIMARY KEY,
+                org_id TEXT NOT NULL,
+                filename TEXT NOT NULL,
+                status TEXT NOT NULL,
+                progress INTEGER NOT NULL DEFAULT 0,
+                chunks_indexed INTEGER NOT NULL DEFAULT 0,
+                tables_created TEXT,
+                sample_questions TEXT,
+                error TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+
+        cursor.execute(
             "CREATE INDEX IF NOT EXISTS idx_orgs_slug ON organizations(slug);"
         )
         cursor.execute(
@@ -551,6 +570,9 @@ def init_auth_db(db_path: Optional[str] = None) -> None:
         )
         cursor.execute(
             "CREATE INDEX IF NOT EXISTS idx_tenant_presets_org_code ON tenant_presets(org_id, code);"
+        )
+        cursor.execute(
+            "CREATE INDEX IF NOT EXISTS idx_ingest_jobs_org_id ON ingest_jobs(org_id);"
         )
         conn.commit()
     finally:
@@ -1254,6 +1276,142 @@ def save_uploaded_tenant_presets(
         conn.close()
 
 
+def _parse_json_list(raw: Optional[str]) -> List[str]:
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+        if isinstance(parsed, list):
+            return [str(item) for item in parsed]
+    except Exception:
+        pass
+    return []
+
+
+def create_ingest_job(
+    job_id: str,
+    org_id: str,
+    filename: str,
+    db_path: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Inserts a new queued ingestion job row into ingest_jobs."""
+    init_auth_db(db_path)
+    resolved_org = (org_id or DEFAULT_ORG_ID).strip() or DEFAULT_ORG_ID
+    now_iso = _utc_now().isoformat()
+    conn = _connect(db_path)
+    try:
+        conn.execute(
+            """
+            INSERT INTO ingest_jobs (
+                job_id, org_id, filename, status, progress, chunks_indexed,
+                tables_created, sample_questions, error, created_at, updated_at
+            )
+            VALUES (?, ?, ?, 'queued', 0, 0, '[]', '[]', NULL, ?, ?)
+            """,
+            (job_id, resolved_org, filename, now_iso, now_iso),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return {
+        "job_id": job_id,
+        "org_id": resolved_org,
+        "filename": filename,
+        "status": "queued",
+        "progress": 0,
+        "chunks_indexed": 0,
+        "tables_created": [],
+        "sample_questions": [],
+        "error": None,
+        "created_at": now_iso,
+        "updated_at": now_iso,
+    }
+
+
+def update_ingest_job(
+    job_id: str,
+    *,
+    status: Optional[str] = None,
+    progress: Optional[int] = None,
+    chunks_indexed: Optional[int] = None,
+    tables_created: Optional[List[str]] = None,
+    sample_questions: Optional[List[str]] = None,
+    error: Optional[str] = None,
+    db_path: Optional[str] = None,
+) -> None:
+    """Updates status, progress, and indexed metadata for an existing ingest job."""
+    updates: List[str] = ["updated_at = ?"]
+    params: List[Any] = [_utc_now().isoformat()]
+
+    if status is not None:
+        updates.append("status = ?")
+        params.append(status)
+    if progress is not None:
+        updates.append("progress = ?")
+        params.append(int(progress))
+    if chunks_indexed is not None:
+        updates.append("chunks_indexed = ?")
+        params.append(int(chunks_indexed))
+    if tables_created is not None:
+        updates.append("tables_created = ?")
+        params.append(json.dumps(list(tables_created)))
+    if sample_questions is not None:
+        updates.append("sample_questions = ?")
+        params.append(json.dumps(list(sample_questions)))
+    if error is not None:
+        updates.append("error = ?")
+        params.append(error)
+
+    params.append(job_id)
+    conn = _connect(db_path)
+    try:
+        conn.execute(
+            f"UPDATE ingest_jobs SET {', '.join(updates)} WHERE job_id = ?",
+            tuple(params),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def get_ingest_job(
+    job_id: str,
+    db_path: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Retrieves an ingestion job record by job_id, or None if not found."""
+    init_auth_db(db_path)
+    conn = _connect(db_path)
+    try:
+        row = conn.execute(
+            """
+            SELECT job_id, org_id, filename, status, progress, chunks_indexed,
+                   tables_created, sample_questions, error, created_at, updated_at
+            FROM ingest_jobs
+            WHERE job_id = ?
+            """,
+            (job_id,),
+        ).fetchone()
+    finally:
+        conn.close()
+
+    if row is None:
+        return None
+
+    return {
+        "job_id": row["job_id"],
+        "org_id": row["org_id"],
+        "filename": row["filename"],
+        "status": row["status"],
+        "progress": int(row["progress"] or 0),
+        "chunks_indexed": int(row["chunks_indexed"] or 0),
+        "tables_created": _parse_json_list(row["tables_created"]),
+        "sample_questions": _parse_json_list(row["sample_questions"]),
+        "error": row["error"],
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+    }
+
+
 def create_access_token(
     user: Dict[str, Any],
     expires_delta: Optional[timedelta] = None,
@@ -1499,6 +1657,26 @@ async def get_tenant_context(
             detail=f"Organization '{header_slug}' not found.",
         )
     return {"org_id": org["org_id"], "org_slug": org["slug"]}
+
+
+async def get_current_user(
+    credentials: Optional[HTTPAuthorizationCredentials] = Security(bearer_scheme),
+) -> Dict[str, Any]:
+    """Requires a valid authenticated JWT access token (any role). Raises HTTP 401 otherwise."""
+    if credentials is None or not credentials.credentials:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    try:
+        return decode_access_token(credentials.credentials)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired access token.",
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from exc
 
 
 async def require_supervisor(

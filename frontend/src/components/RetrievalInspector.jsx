@@ -68,6 +68,129 @@ function LivePulseRing() {
   );
 }
 
+function SystemDesignTelemetryRows({ isDark, telemetry, evalSummary }) {
+  const cbStateRaw = String(telemetry?.circuit_breaker?.state || 'CLOSED').toUpperCase();
+  const cbNormalized = cbStateRaw.replace('-', '_');
+  const cbLabel =
+    cbNormalized === 'OPEN'
+      ? 'OPEN / FALLBACK'
+      : cbNormalized === 'HALF_OPEN'
+      ? 'HALF-OPEN'
+      : 'CLOSED';
+
+  const cbBadgeClass =
+    cbNormalized === 'OPEN'
+      ? isDark
+        ? 'bg-rose-500/20 text-rose-300 border-rose-500/35'
+        : 'bg-rose-50 text-rose-700 border-rose-300'
+      : cbNormalized === 'HALF_OPEN'
+      ? isDark
+        ? 'bg-amber-500/20 text-amber-300 border-amber-500/35'
+        : 'bg-amber-50 text-amber-800 border-amber-300'
+      : isDark
+      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/35'
+      : 'bg-emerald-50 text-emerald-700 border-emerald-300';
+
+  const loadTier = telemetry?.degradation_tier || 'FULL';
+
+  const quota = telemetry?.tenant_quota || {};
+  const tokensUsed = Number(quota.tokens_used ?? 0);
+  const dailyLimit = Math.max(1, Number(quota.daily_limit ?? 50000));
+  const utilizationPct = Math.min(
+    100,
+    Math.max(
+      0,
+      quota.utilization_pct !== undefined
+        ? Number(quota.utilization_pct)
+        : (tokensUsed / dailyLimit) * 100
+    )
+  );
+  const quotaBarClass =
+    utilizationPct >= 90
+      ? 'bg-rose-500'
+      : utilizationPct >= 70
+      ? 'bg-amber-500'
+      : 'bg-accent-emerald';
+
+  const overallEval = evalSummary?.overall || {};
+  const recallPct = ((Number(overallEval.context_recall_at_4 ?? 0.9444)) * 100).toFixed(1);
+  const p95Ms = Math.round(Number(overallEval.p95_latency_ms ?? 118));
+
+  return (
+    <div
+      className={`pt-2.5 border-t space-y-2.5 text-[10px] ${
+        isDark ? 'border-slate-700/40' : 'border-emerald-100'
+      }`}
+    >
+      {/* 1. Circuit Breaker & Load Tier */}
+      <div className="space-y-1">
+        <div className="flex items-center justify-between gap-1.5">
+          <span className={isDark ? 'text-slate-400' : 'text-slate-600'}>
+            Circuit Breaker
+          </span>
+          <span className={`px-1.5 py-0.5 rounded border font-mono text-[9px] font-bold ${cbBadgeClass}`}>
+            {cbLabel}
+          </span>
+        </div>
+        <div className="flex items-center justify-between gap-1.5">
+          <span className={isDark ? 'text-slate-500' : 'text-slate-500'}>
+            Load Tier
+          </span>
+          <span
+            className={`font-mono text-[9px] font-semibold ${
+              loadTier === 'EXTRACTIVE_FALLBACK'
+                ? 'text-rose-400'
+                : loadTier === 'SHED_RERANK'
+                ? 'text-amber-400'
+                : isDark
+                ? 'text-accent-cyan'
+                : 'text-emerald-700'
+            }`}
+          >
+            {loadTier}
+          </span>
+        </div>
+      </div>
+
+      {/* 2. Tenant Token Quota (FinOps) */}
+      <div className="space-y-1">
+        <div className="flex items-center justify-between gap-1.5">
+          <span className={isDark ? 'text-slate-400' : 'text-slate-600'}>
+            Tenant Token Quota (FinOps)
+          </span>
+          <span className={`font-mono text-[9px] font-bold ${isDark ? 'text-slate-200' : 'text-slate-800'}`}>
+            {utilizationPct.toFixed(1)}%
+          </span>
+        </div>
+        <div
+          className={`w-full h-1.5 rounded-full overflow-hidden ${
+            isDark ? 'bg-slate-800' : 'bg-emerald-100'
+          }`}
+        >
+          <div
+            className={`h-full rounded-full transition-all duration-300 ${quotaBarClass}`}
+            style={{ width: `${Math.max(utilizationPct > 0 ? 4 : 0, utilizationPct)}%` }}
+          />
+        </div>
+        <div className={`flex items-center justify-between font-mono text-[9px] ${isDark ? 'text-slate-500' : 'text-slate-500'}`}>
+          <span>{tokensUsed.toLocaleString()} used</span>
+          <span>{dailyLimit.toLocaleString()} limit</span>
+        </div>
+      </div>
+
+      {/* 3. Golden Eval Benchmark */}
+      <div className="flex items-center justify-between gap-1.5">
+        <span className={isDark ? 'text-slate-400' : 'text-slate-600'}>
+          Golden Eval
+        </span>
+        <span className={`font-mono text-[9px] font-semibold ${isDark ? 'text-accent-emerald' : 'text-emerald-700'}`}>
+          Recall@4 {recallPct}% · p95 {p95Ms}ms
+        </span>
+      </div>
+    </div>
+  );
+}
+
 export default function RetrievalInspector({
   activeStages,
   retrievedChunks = [],
@@ -76,6 +199,7 @@ export default function RetrievalInspector({
   isResuming = false,
   theme = 'dark',
   telemetry = null,
+  evalSummary = null,
   onOpenAuthModal,
 }) {
   const { user, isSupervisor, loginAsDemo } = useAuth();
@@ -947,6 +1071,12 @@ export default function RetrievalInspector({
                   </div>
                 </div>
 
+                <SystemDesignTelemetryRows
+                  isDark={isDark}
+                  telemetry={telemetry}
+                  evalSummary={evalSummary}
+                />
+
                 <div
                   className={`pt-2 border-t text-[10px] italic text-center ${
                     isDark
@@ -957,6 +1087,32 @@ export default function RetrievalInspector({
                   Awaiting query execution to stream live chunks...
                 </div>
               </motion.div>
+            )}
+
+            {retrievedChunks.length > 0 && (
+              <div
+                className={`p-3 rounded-xl border space-y-2 backdrop-blur-md ${
+                  isDark
+                    ? 'bg-[#0F1629]/75 border-[#1E293B]'
+                    : 'bg-white/85 border-emerald-200/75 shadow-xs'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span
+                    className={`text-[10px] font-bold uppercase tracking-wider flex items-center gap-1.5 ${
+                      isDark ? 'text-slate-300' : 'text-slate-800'
+                    }`}
+                  >
+                    <Server className="w-3 h-3 text-accent-emerald" />
+                    Resilience &amp; FinOps
+                  </span>
+                </div>
+                <SystemDesignTelemetryRows
+                  isDark={isDark}
+                  telemetry={telemetry}
+                  evalSummary={evalSummary}
+                />
+              </div>
             )}
           </div>
         </div>

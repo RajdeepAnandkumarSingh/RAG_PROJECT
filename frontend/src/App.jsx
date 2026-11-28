@@ -170,7 +170,7 @@ function NexusControlPlane() {
   const orgDropdownRef = useRef(null);
   const prevOrgIdRef = useRef(activeOrg?.org_id || 'org_nexus');
 
-  // Live Telemetry from /api/telemetry
+  // Live Telemetry from /api/telemetry & /api/eval/summary
   const [telemetry, setTelemetry] = useState({
     composite_score: 0.9404,
     faithfulness: 0.9583,
@@ -181,8 +181,18 @@ function NexusControlPlane() {
     sqlite_row_count: 26872,
     embedding_model: "all-MiniLM-L6-v2",
     reranker_model: "ms-marco-MiniLM-L-12-v2",
-    groq_model: "openai/gpt-oss-120b"
+    groq_model: "openai/gpt-oss-120b",
+    circuit_breaker: { state: "CLOSED", failure_count: 0, cooldown_remaining_s: 0.0 },
+    degradation_tier: "FULL",
+    tenant_quota: {
+      org_id: "org_nexus",
+      tokens_used: 0,
+      daily_limit: 50000,
+      remaining: 50000,
+      utilization_pct: 0.0,
+    },
   });
+  const [evalSummary, setEvalSummary] = useState(null);
 
   // Dynamic custom prompts generated from file uploads
   const [customPrompts, setCustomPrompts] = useState([]);
@@ -207,22 +217,28 @@ function NexusControlPlane() {
     }
   }, [theme]);
 
-  // Fetch telemetry benchmarks scoped to active organization
-  useEffect(() => {
-    const fetchTelemetry = async () => {
-      try {
-        const resp = await axios.get(`${API_BASE_URL}/api/telemetry`, {
-          headers: activeOrg?.slug ? { 'X-Org-Slug': activeOrg.slug } : undefined,
-        });
-        if (resp.data) {
-          setTelemetry(resp.data);
-        }
-      } catch (err) {
-        console.warn("Telemetry endpoint unavailable, using cached baseline metrics:", err);
-      }
-    };
-    fetchTelemetry();
+  // Fetch telemetry & golden eval summary scoped to active organization
+  const fetchSystemTelemetry = useCallback(async () => {
+    const reqHeaders = activeOrg?.slug ? { 'X-Org-Slug': activeOrg.slug } : undefined;
+    const [telemetryRes, evalRes] = await Promise.allSettled([
+      axios.get(`${API_BASE_URL}/api/telemetry`, { headers: reqHeaders }),
+      axios.get(`${API_BASE_URL}/api/eval/summary`, { headers: reqHeaders }),
+    ]);
+
+    if (telemetryRes.status === 'fulfilled' && telemetryRes.value?.data) {
+      setTelemetry(telemetryRes.value.data);
+    } else if (telemetryRes.status === 'rejected') {
+      console.warn("Telemetry endpoint unavailable, using cached baseline metrics:", telemetryRes.reason);
+    }
+
+    if (evalRes.status === 'fulfilled' && evalRes.value?.data) {
+      setEvalSummary(evalRes.value.data);
+    }
   }, [activeOrg?.slug]);
+
+  useEffect(() => {
+    fetchSystemTelemetry();
+  }, [fetchSystemTelemetry, activeOrg?.org_id]);
 
   // Reset conversation & inspector state whenever active organization changes
   useEffect(() => {
@@ -553,7 +569,8 @@ function NexusControlPlane() {
                   content: dataJson.response,
                   status: dataJson.status || 'success',
                   intent: dataJson.intent || m.intent,
-                  order_data: dataJson.order_data
+                  order_data: dataJson.order_data,
+                  degraded_mode: Boolean(m.degraded_mode || dataJson.degraded_mode),
                 } : m);
               } else {
                 botMessageCreated = true;
@@ -563,6 +580,7 @@ function NexusControlPlane() {
                   status: dataJson.status || 'success',
                   intent: dataJson.intent || streamIntent,
                   order_data: dataJson.order_data,
+                  degraded_mode: Boolean(dataJson.degraded_mode),
                   id: botMsgId
                 }];
               }
@@ -570,6 +588,21 @@ function NexusControlPlane() {
           } 
           // 7. Done
           else if (eventName === "done" || dataJson.event === "done") {
+            const isDegraded = Boolean(dataJson.degraded_mode);
+            const tokensUsed = dataJson.tokens_used;
+            if (isDegraded || tokensUsed !== undefined) {
+              setMessages(prev =>
+                prev.map(m =>
+                  m.id === botMsgId
+                    ? {
+                        ...m,
+                        degraded_mode: Boolean(m.degraded_mode || isDegraded),
+                        tokens_used: tokensUsed !== undefined ? tokensUsed : m.tokens_used,
+                      }
+                    : m
+                )
+              );
+            }
             setLoading(false);
           }
         }
@@ -584,6 +617,7 @@ function NexusControlPlane() {
       }]);
     } finally {
       setLoading(false);
+      fetchSystemTelemetry();
     }
   };
 
@@ -603,44 +637,8 @@ function NexusControlPlane() {
     executeChat(presetQuery, newThread);
   };
 
-  const processFileUpload = async (file) => {
-    if (!file) return;
-
-    setUploading(true);
-    setUploadStatus({ type: 'uploading', message: `Indexing ${file.name}...` });
-
-    const formData = new FormData();
-    formData.append('file', file);
-
-    try {
-      const resp = await authFetch(`${API_BASE_URL}/api/ingest/upload`, {
-        method: 'POST',
-        body: formData,
-      });
-
-      let respData = null;
-      try {
-        respData = await resp.json();
-      } catch {
-        respData = null;
-      }
-
-      if (!resp.ok) {
-        const err = new Error(respData?.detail || `Upload failed (HTTP ${resp.status})`);
-        err.status = resp.status;
-        throw err;
-      }
-
-      const { suggested_prompts, filename, chunks_indexed, tables_created } = respData;
-      const countMsg = tables_created?.length 
-        ? `${tables_created.length} table(s)` 
-        : `${chunks_indexed} chunk(s)`;
-
-      setUploadStatus({
-        type: 'success',
-        message: `Indexed ${filename} (${countMsg})`
-      });
-
+  const handleUploadComplete = useCallback(
+    ({ suggested_prompts, filename }) => {
       if (suggested_prompts && suggested_prompts.length > 0) {
         const newChips = suggested_prompts.map((q, idx) => ({
           id: `upload_${Date.now()}_${idx}`,
@@ -651,26 +649,15 @@ function NexusControlPlane() {
           badgeStyleDark: "bg-accent-emerald/15 text-accent-emerald border-accent-emerald/30",
           badgeStyleLight: "bg-emerald-50 text-emerald-700 border-emerald-200",
           query: q,
-          isCustom: true
+          isCustom: true,
         }));
-        setCustomPrompts(prev => [...prev, ...newChips]);
+        setCustomPrompts((prev) => [...prev, ...newChips]);
       }
-
+      fetchSystemTelemetry();
       setTimeout(() => setUploadStatus(null), 6000);
-      return true;
-    } catch (err) {
-      console.error("Upload error:", err);
-      const detail = err.message || "Upload failed.";
-      setUploadStatus({
-        type: 'error',
-        message: detail
-      });
-      setTimeout(() => setUploadStatus(null), 7000);
-      return false;
-    } finally {
-      setUploading(false);
-    }
-  };
+    },
+    [fetchSystemTelemetry]
+  );
 
   const activeGuardrailList = (guardrailPresets && guardrailPresets.length > 0
     ? guardrailPresets
@@ -728,6 +715,7 @@ function NexusControlPlane() {
       alert("Failed to submit supervisor override: " + (err.message || "Unknown error"));
     } finally {
       setIsResuming(false);
+      fetchSystemTelemetry();
     }
   };
 
@@ -773,7 +761,9 @@ function NexusControlPlane() {
         theme={theme}
         uploading={uploading}
         uploadStatus={uploadStatus}
-        onSelectFile={processFileUpload}
+        onUploadingChange={setUploading}
+        onUploadComplete={handleUploadComplete}
+        onUploadStatusChange={setUploadStatus}
         onOpenAuthModal={() => {
           setShowUploadModal(false);
           openAuthModal('Supervisor clearance required for document ingestion or HITL escalation approvals.');
@@ -789,6 +779,7 @@ function NexusControlPlane() {
         isResuming={isResuming}
         theme={theme}
         telemetry={telemetry}
+        evalSummary={evalSummary}
         onOpenAuthModal={() =>
           openAuthModal('Supervisor clearance required for document ingestion or HITL escalation approvals.')
         }
@@ -1460,6 +1451,22 @@ function NexusControlPlane() {
                         : 'bg-white/85 border border-emerald-200/80 text-slate-800 rounded-tl-none shadow-xs'
                     }`}>
                       <div className="whitespace-pre-wrap">{m.content}</div>
+
+                      {/* Degraded Extractive Fallback Notice */}
+                      {m.role === 'bot' && m.degraded_mode && (
+                        <div
+                          className={`mt-3 px-3 py-2 rounded-xl border text-[11px] font-medium flex items-start gap-2 ${
+                            isDark
+                              ? 'bg-amber-500/10 border-amber-500/30 text-amber-300'
+                              : 'bg-amber-50 border-amber-300 text-amber-900'
+                          }`}
+                        >
+                          <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0 mt-0.5 text-amber-400" />
+                          <span>
+                            Circuit breaker fallback active: served a grounded extractive answer directly from retrieved policy chunks while upstream LLM capacity recovers.
+                          </span>
+                        </div>
+                      )}
 
                       {/* Bot Message Metadata Bar */}
                       {m.role === 'bot' && (

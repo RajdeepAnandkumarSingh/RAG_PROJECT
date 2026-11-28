@@ -1,3 +1,4 @@
+import asyncio
 import fnmatch
 import io
 import sqlite3
@@ -612,12 +613,22 @@ async def test_upload_endpoint_invalidates_only_org_semantic_cache():
              patch.object(cache, "get_client", AsyncMock(return_value=fake_redis)), \
              patch("server.process_uploaded_file", return_value=mock_upload_result):
             async with _client() as client:
+                headers = {"Authorization": f"Bearer {amz_sup_token}"}
                 resp = await client.post(
                     "/api/ingest/upload",
                     files={"file": ("amz_update.txt", io.BytesIO(b"Amazon update"), "text/plain")},
-                    headers={"Authorization": f"Bearer {amz_sup_token}"},
+                    headers=headers,
                 )
-                assert resp.status_code == 200
+                assert resp.status_code == 202
+                accepted = resp.json()
+                assert accepted["status"] == "queued"
+                for _ in range(40):
+                    st = await client.get(f"/api/ingest/status/{accepted['job_id']}", headers=headers)
+                    assert st.status_code == 200
+                    if st.json()["status"] in ("completed", "failed"):
+                        assert st.json()["status"] == "completed"
+                        break
+                    await asyncio.sleep(0.05)
     finally:
         if uploaded_path.exists():
             uploaded_path.unlink()
@@ -875,12 +886,20 @@ async def test_new_org_empty_presets_then_populated_on_upload(isolated_multi_ten
         uploaded_txt = Path("data/uploads/org_zeta/zeta_sla.txt")
         try:
             with patch("server.process_uploaded_file", return_value=mock_txt_result):
+                headers = {"Authorization": f"Bearer {zeta_token}"}
                 up_resp = await client.post(
                     "/api/ingest/upload",
                     files={"file": ("zeta_sla.txt", io.BytesIO(b"Zeta SLA 99.99%"), "text/plain")},
-                    headers={"Authorization": f"Bearer {zeta_token}"},
+                    headers=headers,
                 )
-                assert up_resp.status_code == 200
+                assert up_resp.status_code == 202
+                job_id = up_resp.json()["job_id"]
+                for _ in range(40):
+                    st = await client.get(f"/api/ingest/status/{job_id}", headers=headers)
+                    if st.json()["status"] in ("completed", "failed"):
+                        assert st.json()["status"] == "completed"
+                        break
+                    await asyncio.sleep(0.05)
         finally:
             if uploaded_txt.exists():
                 uploaded_txt.unlink()
@@ -912,12 +931,20 @@ async def test_new_org_empty_presets_then_populated_on_upload(isolated_multi_ten
         uploaded_csv = Path("data/uploads/org_zeta/zeta_tiers.csv")
         try:
             with patch("server.process_uploaded_file", return_value=mock_csv_result):
+                headers = {"Authorization": f"Bearer {zeta_token}"}
                 csv_resp = await client.post(
                     "/api/ingest/upload",
                     files={"file": ("zeta_tiers.csv", io.BytesIO(b"tier,price\nPro,99\n"), "text/csv")},
-                    headers={"Authorization": f"Bearer {zeta_token}"},
+                    headers=headers,
                 )
-                assert csv_resp.status_code == 200
+                assert csv_resp.status_code == 202
+                job_id = csv_resp.json()["job_id"]
+                for _ in range(40):
+                    st = await client.get(f"/api/ingest/status/{job_id}", headers=headers)
+                    if st.json()["status"] in ("completed", "failed"):
+                        assert st.json()["status"] == "completed"
+                        break
+                    await asyncio.sleep(0.05)
         finally:
             if uploaded_csv.exists():
                 uploaded_csv.unlink()

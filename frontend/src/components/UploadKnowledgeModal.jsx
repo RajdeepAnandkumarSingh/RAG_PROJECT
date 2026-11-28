@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   X,
@@ -16,7 +16,11 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
+const API_BASE_URL = (import.meta.env.VITE_API_URL || 'http://localhost:8000')
+  .trim()
+  .replace(/\/+$/, '');
 const ACCEPTED_EXTENSIONS = '.pdf,.xlsx,.xls,.csv,.md,.txt';
+const POLL_INTERVAL_MS = 800;
 
 export default function UploadKnowledgeModal({
   isOpen,
@@ -24,22 +28,59 @@ export default function UploadKnowledgeModal({
   theme = 'dark',
   uploading = false,
   uploadStatus = null,
-  onSelectFile,
+  onUploadingChange,
+  onUploadComplete,
+  onUploadStatusChange,
   onOpenAuthModal,
 }) {
-  const { user, isSupervisor, loginAsDemo, activeOrg, refreshPresets } = useAuth();
+  const { user, isSupervisor, loginAsDemo, activeOrg, accessToken, authFetch, refreshPresets } = useAuth();
   const [isDragging, setIsDragging] = useState(false);
   const [demoSigningIn, setDemoSigningIn] = useState(false);
   const [authError, setAuthError] = useState('');
   const [cooldownSeconds, setCooldownSeconds] = useState(0);
+  const [localUploading, setLocalUploading] = useState(false);
+  const [localStatus, setLocalStatus] = useState(null);
+  const [ingestJob, setIngestJob] = useState(null);
   const modalFileInputRef = useRef(null);
+  const pollTimerRef = useRef(null);
+  const isMountedRef = useRef(true);
   const isDark = theme === 'dark';
+
+  const isBusy = Boolean(uploading || localUploading);
+  const activeUploadStatus = localStatus || uploadStatus;
+
+  const fetchPresets = useCallback(
+    () => refreshPresets(activeOrg?.slug),
+    [refreshPresets, activeOrg?.slug]
+  );
+
+  const stopPolling = useCallback(() => {
+    if (pollTimerRef.current) {
+      clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      stopPolling();
+    };
+  }, [stopPolling]);
 
   useEffect(() => {
     if (isOpen) {
       setAuthError('');
     }
   }, [isOpen]);
+
+  useEffect(() => {
+    stopPolling();
+    setLocalUploading(false);
+    setLocalStatus(null);
+    setIngestJob(null);
+  }, [activeOrg?.org_id, stopPolling]);
 
   useEffect(() => {
     if (cooldownSeconds <= 0) return;
@@ -51,13 +92,13 @@ export default function UploadKnowledgeModal({
 
   useEffect(() => {
     const handleKeyDown = (e) => {
-      if (e.key === 'Escape' && isOpen && !uploading) {
+      if (e.key === 'Escape' && isOpen && !isBusy) {
         onClose();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, uploading, onClose]);
+  }, [isOpen, isBusy, onClose]);
 
   const handleDemoSupervisorLogin = async () => {
     if (demoSigningIn || cooldownSeconds > 0) return;
@@ -75,11 +116,219 @@ export default function UploadKnowledgeModal({
     }
   };
 
+  const pollIngestJob = useCallback(
+    async (jobId, filename) => {
+      const headers = {};
+      if (activeOrg?.slug) {
+        headers['X-Org-Slug'] = activeOrg.slug;
+      }
+      if (accessToken) {
+        headers['Authorization'] = `Bearer ${accessToken}`;
+      }
+
+      const pollOnce = async () => {
+        if (!isMountedRef.current) return;
+        try {
+          const statusResp = await authFetch(`${API_BASE_URL}/api/ingest/status/${jobId}`, {
+            method: 'GET',
+            headers,
+          });
+
+          let statusData = null;
+          try {
+            statusData = await statusResp.json();
+          } catch {
+            statusData = null;
+          }
+
+          if (!isMountedRef.current) return;
+
+          if (!statusResp.ok) {
+            throw new Error(statusData?.detail || `Status check failed (HTTP ${statusResp.status})`);
+          }
+
+          const jobStatus = statusData?.status || 'processing';
+          const progress = Number(statusData?.progress ?? (jobStatus === 'queued' ? 10 : 50));
+
+          setIngestJob({
+            jobId,
+            filename: statusData?.filename || filename,
+            status: jobStatus,
+            progress,
+            chunksIndexed: statusData?.chunks_indexed || 0,
+            tablesCreated: statusData?.tables_created || [],
+            sampleQuestions: statusData?.sample_questions || [],
+            error: statusData?.error || null,
+          });
+
+          if (jobStatus === 'completed') {
+            stopPolling();
+            const tables = statusData?.tables_created || [];
+            const chunks = statusData?.chunks_indexed || 0;
+            const countMsg = tables.length > 0 ? `${tables.length} table(s)` : `${chunks} chunk(s)`;
+            const successBanner = {
+              type: 'success',
+              message: `Indexed ${statusData?.filename || filename} (${countMsg})`,
+            };
+            setLocalStatus(successBanner);
+            onUploadStatusChange?.(successBanner);
+            setLocalUploading(false);
+            onUploadingChange?.(false);
+
+            await fetchPresets();
+            onUploadComplete?.({
+              filename: statusData?.filename || filename,
+              chunks_indexed: chunks,
+              tables_created: tables,
+              suggested_prompts: statusData?.sample_questions || [],
+            });
+            return;
+          }
+
+          if (jobStatus === 'failed') {
+            stopPolling();
+            const errBanner = {
+              type: 'error',
+              message: statusData?.error || `Indexing failed for ${filename}.`,
+            };
+            setLocalStatus(errBanner);
+            onUploadStatusChange?.(errBanner);
+            setLocalUploading(false);
+            onUploadingChange?.(false);
+            return;
+          }
+
+          const stageMsg =
+            jobStatus === 'queued'
+              ? `Queued ${filename}...`
+              : `Chunking & ONNX Embedding (${progress}%)...`;
+          const progressBanner = { type: 'uploading', message: stageMsg };
+          setLocalStatus(progressBanner);
+          onUploadStatusChange?.(progressBanner);
+
+          pollTimerRef.current = setTimeout(pollOnce, POLL_INTERVAL_MS);
+        } catch (err) {
+          if (!isMountedRef.current) return;
+          stopPolling();
+          const msg = err?.message || 'Failed to poll ingestion status.';
+          setIngestJob((prev) => (prev ? { ...prev, status: 'failed', progress: 100, error: msg } : prev));
+          const errBanner = { type: 'error', message: msg };
+          setLocalStatus(errBanner);
+          onUploadStatusChange?.(errBanner);
+          setLocalUploading(false);
+          onUploadingChange?.(false);
+        }
+      };
+
+      pollTimerRef.current = setTimeout(pollOnce, POLL_INTERVAL_MS);
+    },
+    [accessToken, activeOrg?.slug, authFetch, fetchPresets, onUploadComplete, onUploadStatusChange, onUploadingChange, stopPolling]
+  );
+
   const triggerUpload = async (file) => {
-    if (!file || !onSelectFile) return;
-    const ok = await onSelectFile(file);
-    if (ok) {
-      await refreshPresets(activeOrg?.slug);
+    if (!file || isBusy) return;
+    stopPolling();
+    setLocalUploading(true);
+    onUploadingChange?.(true);
+
+    const queuedBanner = { type: 'uploading', message: `Uploading ${file.name}...` };
+    setLocalStatus(queuedBanner);
+    onUploadStatusChange?.(queuedBanner);
+    setIngestJob({
+      jobId: null,
+      filename: file.name,
+      status: 'queued',
+      progress: 8,
+      chunksIndexed: 0,
+      tablesCreated: [],
+      sampleQuestions: [],
+      error: null,
+    });
+
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+
+      const headers = {};
+      if (activeOrg?.slug) {
+        headers['X-Org-Slug'] = activeOrg.slug;
+      }
+      if (accessToken) {
+        headers['Authorization'] = `Bearer ${accessToken}`;
+      }
+
+      const resp = await authFetch(`${API_BASE_URL}/api/ingest/upload`, {
+        method: 'POST',
+        headers,
+        body: formData,
+      });
+
+      let respData = null;
+      try {
+        respData = await resp.json();
+      } catch {
+        respData = null;
+      }
+
+      if (!resp.ok) {
+        throw new Error(respData?.detail || `Upload failed (HTTP ${resp.status})`);
+      }
+
+      if (resp.status === 202 && respData?.job_id) {
+        const jobId = respData.job_id;
+        setIngestJob({
+          jobId,
+          filename: respData.filename || file.name,
+          status: respData.status || 'queued',
+          progress: 12,
+          chunksIndexed: 0,
+          tablesCreated: [],
+          sampleQuestions: [],
+          error: null,
+        });
+        const activeBanner = { type: 'uploading', message: `Queued ${respData.filename || file.name}...` };
+        setLocalStatus(activeBanner);
+        onUploadStatusChange?.(activeBanner);
+        await pollIngestJob(jobId, respData.filename || file.name);
+        return;
+      }
+
+      // Synchronous 200 fallback compatibility
+      const chunks = respData?.chunks_indexed || 0;
+      const tables = respData?.tables_created || [];
+      const prompts = respData?.suggested_prompts || [];
+      const fname = respData?.filename || file.name;
+      setIngestJob({
+        jobId: respData?.job_id || 'sync',
+        filename: fname,
+        status: 'completed',
+        progress: 100,
+        chunksIndexed: chunks,
+        tablesCreated: tables,
+        sampleQuestions: prompts,
+        error: null,
+      });
+      const countMsg = tables.length > 0 ? `${tables.length} table(s)` : `${chunks} chunk(s)`;
+      const okBanner = { type: 'success', message: `Indexed ${fname} (${countMsg})` };
+      setLocalStatus(okBanner);
+      onUploadStatusChange?.(okBanner);
+      setLocalUploading(false);
+      onUploadingChange?.(false);
+      await fetchPresets();
+      onUploadComplete?.({
+        filename: fname,
+        chunks_indexed: chunks,
+        tables_created: tables,
+        suggested_prompts: prompts,
+      });
+    } catch (err) {
+      const msg = err?.message || 'Upload failed.';
+      setIngestJob((prev) => (prev ? { ...prev, status: 'failed', progress: 100, error: msg } : prev));
+      const errBanner = { type: 'error', message: msg };
+      setLocalStatus(errBanner);
+      onUploadStatusChange?.(errBanner);
+      setLocalUploading(false);
+      onUploadingChange?.(false);
     }
   };
 
@@ -98,7 +347,7 @@ export default function UploadKnowledgeModal({
     e.preventDefault();
     e.stopPropagation();
     setIsDragging(false);
-    if (uploading || !isSupervisor) return;
+    if (isBusy || !isSupervisor) return;
     const file = e.dataTransfer?.files?.[0];
     if (file) {
       await triggerUpload(file);
@@ -108,7 +357,7 @@ export default function UploadKnowledgeModal({
   const handleDragOver = (e) => {
     e.preventDefault();
     e.stopPropagation();
-    if (!uploading && isSupervisor) {
+    if (!isBusy && isSupervisor) {
       setIsDragging(true);
     }
   };
@@ -129,7 +378,7 @@ export default function UploadKnowledgeModal({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.22 }}
-            onClick={() => !uploading && onClose()}
+            onClick={() => !isBusy && onClose()}
             className="fixed inset-0 bg-black/65 backdrop-blur-sm"
           />
 
@@ -191,7 +440,7 @@ export default function UploadKnowledgeModal({
               <button
                 type="button"
                 onClick={onClose}
-                disabled={uploading}
+                disabled={isBusy}
                 className={`p-2 rounded-xl border transition-colors disabled:opacity-40 ${
                   isDark
                     ? 'border-white/10 hover:bg-white/10 text-slate-400 hover:text-white'
@@ -299,13 +548,13 @@ export default function UploadKnowledgeModal({
                 onDrop={handleDrop}
                 onDragOver={handleDragOver}
                 onDragLeave={handleDragLeave}
-                onClick={() => isSupervisor && !uploading && modalFileInputRef.current?.click()}
+                onClick={() => isSupervisor && !isBusy && modalFileInputRef.current?.click()}
                 className={`group relative rounded-2xl border-2 border-dashed p-8 text-center transition-all ${
                   !isSupervisor
                     ? isDark
                       ? 'border-slate-800 bg-[#0F1629]/35 opacity-55 cursor-not-allowed'
                       : 'border-slate-200 bg-slate-50/70 opacity-60 cursor-not-allowed'
-                    : uploading
+                    : isBusy
                     ? 'opacity-70 cursor-wait'
                     : isDragging
                     ? isDark
@@ -332,7 +581,7 @@ export default function UploadKnowledgeModal({
                   >
                     {!isSupervisor ? (
                       <Lock className="w-6 h-6" />
-                    ) : uploading ? (
+                    ) : isBusy ? (
                       <Activity className="w-6 h-6 animate-spin" />
                     ) : (
                       <UploadCloud className="w-6 h-6" />
@@ -347,8 +596,10 @@ export default function UploadKnowledgeModal({
                     >
                       {!isSupervisor
                         ? 'Upload Locked — Supervisor Clearance Required'
-                        : uploading
-                        ? 'Indexing knowledge artifact...'
+                        : isBusy
+                        ? ingestJob?.status === 'queued'
+                          ? 'Queued for background indexing...'
+                          : 'Chunking & ONNX Embedding...'
                         : 'Drop your file here, or click to browse'}
                     </p>
                     <p
@@ -422,21 +673,110 @@ export default function UploadKnowledgeModal({
                 </div>
               </div>
 
+              {/* Async Ingestion Job Progress Bar */}
+              <AnimatePresence>
+                {ingestJob && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -6 }}
+                    className={`p-3.5 rounded-xl border space-y-2.5 ${
+                      ingestJob.status === 'failed'
+                        ? isDark
+                          ? 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+                          : 'bg-rose-50 border-rose-200 text-rose-800'
+                        : ingestJob.status === 'completed'
+                        ? isDark
+                          ? 'bg-accent-emerald/10 border-accent-emerald/30 text-emerald-200'
+                          : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                        : isDark
+                        ? 'bg-[#0F1629]/85 border-cyan-500/30 text-slate-100'
+                        : 'bg-cyan-50/70 border-cyan-200 text-slate-900'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs font-semibold">
+                      <span className="truncate font-mono text-[11px]">{ingestJob.filename}</span>
+                      <span className="font-mono text-[11px] font-bold flex-shrink-0">
+                        {ingestJob.status === 'failed'
+                          ? 'Failed'
+                          : `${Math.min(100, Math.max(0, ingestJob.progress || 0))}%`}
+                      </span>
+                    </div>
+
+                    <div
+                      className={`w-full h-2 rounded-full overflow-hidden ${
+                        isDark ? 'bg-slate-800' : 'bg-slate-200'
+                      }`}
+                    >
+                      <div
+                        className={`h-full rounded-full transition-all duration-300 ${
+                          ingestJob.status === 'failed'
+                            ? 'bg-rose-500'
+                            : ingestJob.status === 'completed'
+                            ? 'bg-accent-emerald'
+                            : 'bg-gradient-to-r from-cyan-400 to-accent-emerald'
+                        }`}
+                        style={{ width: `${Math.min(100, Math.max(6, ingestJob.progress || 0))}%` }}
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-1.5 text-[10px] font-mono">
+                      {[
+                        {
+                          key: 'queued',
+                          label: 'Queued',
+                          done: ingestJob.status !== 'queued' && ingestJob.status !== 'failed',
+                          active: ingestJob.status === 'queued',
+                        },
+                        {
+                          key: 'processing',
+                          label: 'Chunking & ONNX Embedding',
+                          done: ingestJob.status === 'completed',
+                          active: ingestJob.status === 'processing',
+                        },
+                        {
+                          key: 'completed',
+                          label: 'Indexed',
+                          done: ingestJob.status === 'completed',
+                          active: ingestJob.status === 'completed',
+                        },
+                      ].map((step) => (
+                        <div
+                          key={step.key}
+                          className={`px-2 py-1 rounded-lg border text-center truncate ${
+                            step.active || step.done
+                              ? isDark
+                                ? 'bg-accent-emerald/15 border-accent-emerald/35 text-accent-emerald font-bold'
+                                : 'bg-emerald-100 border-emerald-300 text-emerald-800 font-bold'
+                              : isDark
+                              ? 'bg-white/5 border-white/10 text-slate-500'
+                              : 'bg-white/70 border-slate-200 text-slate-400'
+                          }`}
+                          title={step.label}
+                        >
+                          {step.label}
+                        </div>
+                      ))}
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
               {/* Live Upload Status Feedback */}
               <AnimatePresence mode="wait">
-                {uploadStatus && (
+                {activeUploadStatus && (
                   <motion.div
-                    key={uploadStatus.type + uploadStatus.message}
+                    key={activeUploadStatus.type + activeUploadStatus.message}
                     initial={{ opacity: 0, y: 6, scale: 0.98 }}
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     exit={{ opacity: 0, y: -6, scale: 0.98 }}
                     transition={{ type: 'spring', stiffness: 360, damping: 28 }}
                     className={`flex items-center gap-2.5 p-3.5 rounded-xl border text-xs font-medium ${
-                      uploadStatus.type === 'success'
+                      activeUploadStatus.type === 'success'
                         ? isDark
                           ? 'bg-accent-emerald/15 border-accent-emerald/35 text-accent-emerald'
                           : 'bg-emerald-50 border-emerald-300 text-emerald-800'
-                        : uploadStatus.type === 'error'
+                        : activeUploadStatus.type === 'error'
                         ? isDark
                           ? 'bg-red-500/15 border-red-500/35 text-red-400'
                           : 'bg-red-50 border-red-300 text-red-700'
@@ -445,16 +785,16 @@ export default function UploadKnowledgeModal({
                         : 'bg-emerald-50 border-emerald-200 text-emerald-800'
                     }`}
                   >
-                    {uploadStatus.type === 'uploading' && (
+                    {activeUploadStatus.type === 'uploading' && (
                       <Activity className="w-4 h-4 animate-spin flex-shrink-0" />
                     )}
-                    {uploadStatus.type === 'success' && (
+                    {activeUploadStatus.type === 'success' && (
                       <CheckCircle className="w-4 h-4 flex-shrink-0" />
                     )}
-                    {uploadStatus.type === 'error' && (
+                    {activeUploadStatus.type === 'error' && (
                       <AlertTriangle className="w-4 h-4 flex-shrink-0" />
                     )}
-                    <span className="truncate">{uploadStatus.message}</span>
+                    <span className="truncate">{activeUploadStatus.message}</span>
                   </motion.div>
                 )}
               </AnimatePresence>
@@ -469,12 +809,12 @@ export default function UploadKnowledgeModal({
               }`}
             >
               <span className="font-mono text-[10px]">
-                POST /api/ingest/upload
+                POST /api/ingest/upload · 202 Async
               </span>
               <button
                 type="button"
                 onClick={onClose}
-                disabled={uploading}
+                disabled={isBusy}
                 className={`px-4 py-1.5 rounded-xl border font-semibold transition-all disabled:opacity-40 ${
                   isDark
                     ? 'bg-white/10 hover:bg-white/15 text-white border-white/10'

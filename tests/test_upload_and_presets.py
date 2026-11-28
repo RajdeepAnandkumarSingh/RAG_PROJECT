@@ -1,3 +1,4 @@
+import asyncio
 import io
 import os
 from unittest.mock import patch
@@ -47,9 +48,20 @@ def cleanup_uploads_directory():
                     pass
 
 
+async def _poll_ingest_job(client: AsyncClient, job_id: str, headers: dict) -> dict:
+    for _ in range(60):
+        resp = await client.get(f"/api/ingest/status/{job_id}", headers=headers)
+        assert resp.status_code == 200
+        data = resp.json()
+        if data["status"] in ("completed", "failed"):
+            return data
+        await asyncio.sleep(0.05)
+    raise AssertionError(f"Ingest job {job_id} did not complete in time")
+
+
 @pytest.mark.asyncio
 async def test_upload_txt_document():
-    """Verifies that .txt document upload parses, chunks, and returns suggested prompt chips."""
+    """Verifies that .txt document upload queues HTTP 202 and background job indexes chunks & prompts."""
     created_file = Path("data/uploads/org_nexus/cloud_migration_policy.txt")
     try:
         txt_content = (
@@ -61,21 +73,25 @@ async def test_upload_txt_document():
         files = {
             "file": ("cloud_migration_policy.txt", io.BytesIO(txt_content.encode("utf-8")), "text/plain")
         }
+        headers = _supervisor_headers()
 
         transport = ASGITransport(app=server)
         async with AsyncClient(transport=transport, base_url="http://testserver") as client:
-            response = await client.post("/api/ingest/upload", files=files, headers=_supervisor_headers())
-            assert response.status_code == 200
-            data = response.json()
+            response = await client.post("/api/ingest/upload", files=files, headers=headers)
+            assert response.status_code == 202
+            accepted = response.json()
+            assert accepted["status"] == "queued"
+            assert accepted["filename"] == "cloud_migration_policy.txt"
+            assert accepted["org_id"] == "org_nexus"
 
-            assert data["status"] == "success"
+            data = await _poll_ingest_job(client, accepted["job_id"], headers)
+            assert data["status"] == "completed"
+            assert data["progress"] == 100
             assert data["filename"] == "cloud_migration_policy.txt"
-            assert data["file_type"] == ".txt"
             assert data["chunks_indexed"] >= 1
-            assert isinstance(data["suggested_prompts"], list)
-            assert len(data["suggested_prompts"]) >= 2
-            # Check that prompts are relevant to the uploaded document
-            assert any("policy" in p.lower() or "guidelines" in p.lower() or "migration" in p.lower() for p in data["suggested_prompts"])
+            assert isinstance(data["sample_questions"], list)
+            assert len(data["sample_questions"]) >= 2
+            assert any("policy" in p.lower() or "guidelines" in p.lower() or "migration" in p.lower() for p in data["sample_questions"])
     finally:
         if created_file.exists():
             try:
@@ -86,7 +102,7 @@ async def test_upload_txt_document():
 
 @pytest.mark.asyncio
 async def test_upload_csv_dataset():
-    """Verifies that .csv upload saves into SQLite, indexes schema summary, and returns suggested queries."""
+    """Verifies that .csv upload queues HTTP 202 and completes into SQLite table + sample questions."""
     created_file = Path("data/uploads/org_nexus/it_hardware_assets.csv")
     try:
         csv_content = (
@@ -98,20 +114,23 @@ async def test_upload_csv_dataset():
         files = {
             "file": ("it_hardware_assets.csv", io.BytesIO(csv_content.encode("utf-8")), "text/csv")
         }
+        headers = _supervisor_headers()
 
         transport = ASGITransport(app=server)
         async with AsyncClient(transport=transport, base_url="http://testserver") as client:
-            response = await client.post("/api/ingest/upload", files=files, headers=_supervisor_headers())
-            assert response.status_code == 200
-            data = response.json()
+            response = await client.post("/api/ingest/upload", files=files, headers=headers)
+            assert response.status_code == 202
+            accepted = response.json()
+            assert accepted["status"] == "queued"
 
-            assert data["status"] == "success"
+            data = await _poll_ingest_job(client, accepted["job_id"], headers)
+            assert data["status"] == "completed"
+            assert data["progress"] == 100
             assert data["filename"] == "it_hardware_assets.csv"
-            assert data["file_type"] == ".csv"
             assert len(data["tables_created"]) >= 1
             assert "upload_org_nexus_it_hardware_assets" in data["tables_created"]
-            assert isinstance(data["suggested_prompts"], list)
-            assert len(data["suggested_prompts"]) >= 2
+            assert isinstance(data["sample_questions"], list)
+            assert len(data["sample_questions"]) >= 2
     finally:
         if created_file.exists():
             try:
@@ -122,7 +141,7 @@ async def test_upload_csv_dataset():
 
 @pytest.mark.asyncio
 async def test_upload_xlsx_workbook():
-    """Verifies that multi-sheet .xlsx Excel files load into SQLite tables and return suggested prompts."""
+    """Verifies that multi-sheet .xlsx Excel files queue HTTP 202 and load into SQLite tables."""
     created_file = Path("data/uploads/org_nexus/enterprise_stock.xlsx")
     try:
         # Create an in-memory Excel workbook with openpyxl
@@ -139,19 +158,22 @@ async def test_upload_xlsx_workbook():
         files = {
             "file": ("enterprise_stock.xlsx", excel_buffer, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         }
+        headers = _supervisor_headers()
 
         transport = ASGITransport(app=server)
         async with AsyncClient(transport=transport, base_url="http://testserver") as client:
-            response = await client.post("/api/ingest/upload", files=files, headers=_supervisor_headers())
-            assert response.status_code == 200
-            data = response.json()
+            response = await client.post("/api/ingest/upload", files=files, headers=headers)
+            assert response.status_code == 202
+            accepted = response.json()
+            assert accepted["status"] == "queued"
 
-            assert data["status"] == "success"
+            data = await _poll_ingest_job(client, accepted["job_id"], headers)
+            assert data["status"] == "completed"
+            assert data["progress"] == 100
             assert data["filename"] == "enterprise_stock.xlsx"
-            assert data["file_type"] == ".xlsx"
             assert len(data["tables_created"]) >= 1
             assert any("inventory" in t.lower() for t in data["tables_created"])
-            assert len(data["suggested_prompts"]) >= 2
+            assert len(data["sample_questions"]) >= 2
     finally:
         if created_file.exists():
             try:

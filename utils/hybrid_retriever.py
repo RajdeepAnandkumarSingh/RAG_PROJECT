@@ -342,10 +342,17 @@ class HybridRetriever:
 
     # --- Async Non-Blocking Interface ---
 
-    async def aretrieve(self, query: str, org_id: Optional[str] = None) -> List[Dict[str, Any]]:
+    async def aretrieve(
+        self,
+        query: str,
+        org_id: Optional[str] = None,
+        skip_rerank: bool = False,
+        top_k: Optional[int] = None,
+    ) -> List[Dict[str, Any]]:
         """
         Asynchronously fetches top dense and sparse matches concurrently for an organization,
-        fuses them with RRF (k=60), and reranks with FlashRank in a worker thread.
+        fuses them with RRF (k=60), and reranks with FlashRank in a worker thread
+        (unless `skip_rerank=True` under load-shedding degradation).
         """
         if org_id is None:
             dense_task = asyncio.to_thread(self.dense_search, query, self.dense_top_k)
@@ -358,9 +365,22 @@ class HybridRetriever:
 
         # Merge with Reciprocal Rank Fusion
         fused_docs = self.reciprocal_rank_fusion(dense_docs, sparse_docs, k=self.rrf_k)
+        limit = top_k if top_k is not None else self.final_top_k
+
+        if skip_rerank:
+            return [
+                {
+                    "content": doc.page_content,
+                    "metadata": doc.metadata,
+                    "score": float(doc.metadata.get("rrf_score", 0.0)) if doc.metadata else 0.0,
+                    "rerank_score": float(doc.metadata.get("rrf_score", 0.0)) if doc.metadata else 0.0,
+                    "rrf_score": float(doc.metadata.get("rrf_score", 0.0)) if doc.metadata else 0.0,
+                }
+                for doc in fused_docs[:limit]
+            ]
 
         # Execute local cross-encoder reranking in background thread
-        reranked_chunks = await asyncio.to_thread(self.rerank, query, fused_docs, self.final_top_k)
+        reranked_chunks = await asyncio.to_thread(self.rerank, query, fused_docs, limit)
         return reranked_chunks
 
     def retrieve(self, query: str, org_id: Optional[str] = None) -> List[Dict[str, Any]]:

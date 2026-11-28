@@ -18,8 +18,14 @@ from utils.pii_scrubber import redact_pii
 from utils.hybrid_retriever import HybridRetriever, get_bm25_path
 from utils.order_db import get_order_by_id, init_orders_table
 from utils.observability import get_langfuse_callback, aflush_langfuse, flush_langfuse
+from utils.resilience import (
+    extract_token_usage,
+    get_circuit_breaker,
+    get_degradation_controller,
+    get_quota_tracker,
+)
 
-# 1. Define Agent State with Multi-Tenant org_id, CRAG, and HITL Fields
+# 1. Define Agent State with Multi-Tenant org_id, Resilience, CRAG, and HITL Fields
 class AgentState(TypedDict):
     org_id: NotRequired[str]
     user_query: str
@@ -37,6 +43,10 @@ class AgentState(TypedDict):
     grade_result: Optional[GradeResult]
     retry_count: int
     rewritten_query: Optional[str]
+    # System Design Resilience & FinOps tracking fields
+    degraded_mode: NotRequired[bool]
+    degradation_tier: NotRequired[str]
+    tokens_used: NotRequired[int]
 
 # 2. Lazy Initialization for Vector DB to prevent network hang on module import
 _vector_db = None
@@ -210,6 +220,7 @@ async def guardrail_and_router_node(state: AgentState) -> dict:
             decision.classification = "safe_rag"
     
     org_id = (state.get("org_id") or "org_nexus").strip() or "org_nexus"
+    policy = get_degradation_controller().get_policy()
 
     base_state = {
         "org_id": org_id,
@@ -223,7 +234,10 @@ async def guardrail_and_router_node(state: AgentState) -> dict:
         "retry_count": state.get("retry_count", 0),
         "grade_result": None,
         "rewritten_query": None,
-        "order_data": None
+        "order_data": None,
+        "degraded_mode": state.get("degraded_mode", policy["degraded_mode"]),
+        "degradation_tier": state.get("degradation_tier") or policy["tier"],
+        "tokens_used": int(state.get("tokens_used", 0) or 0),
     }
 
     if classification == "prompt_injection":
@@ -300,15 +314,24 @@ async def retrieve_node(state: AgentState) -> dict:
     Retrieves top chunks using tenant-isolated async HybridRetriever:
     - Dense ChromaDB (filter={"org_id": org_id}) top-15 + Sparse BM25 (data/bm25/{org_id}.pkl) top-15 concurrently.
     - Merges with Reciprocal Rank Fusion (k=60).
-    - Reranks locally using FlashRank (ms-marco-MiniLM-L-12-v2) to top 4 chunks.
-    - Enriches graph state with retrieved_chunks and formatted context.
+    - Reranks locally using FlashRank unless GracefulDegradationController sheds reranking.
+    - Enriches graph state with retrieved_chunks, context, and degradation metadata.
     """
     query = state.get("masked_query") or state.get("query", "")
     org_id = (state.get("org_id") or "org_nexus").strip() or "org_nexus"
     retriever = get_hybrid_retriever(org_id=org_id)
+    policy = get_degradation_controller().get_policy()
 
-    chunks = await retriever.aretrieve(query, org_id=org_id)
-    
+    if policy["skip_rerank"]:
+        chunks = await retriever.aretrieve(
+            query,
+            org_id=org_id,
+            skip_rerank=True,
+            top_k=policy["top_k"],
+        )
+    else:
+        chunks = await retriever.aretrieve(query, org_id=org_id)
+
     context = []
     for c in chunks:
         content = c.get("content", "")
@@ -317,31 +340,77 @@ async def retrieve_node(state: AgentState) -> dict:
         source = meta.get("source", "Knowledge Base")
         suggested = f"\nSuggested Response: {meta['response']}" if meta.get("response") else ""
         context.append(f"[Source: {source} | Score: {score:.4f}]\n{content}{suggested}")
-    
+
     return {
         "context": context,
-        "retrieved_chunks": chunks
+        "retrieved_chunks": chunks,
+        "degraded_mode": policy["degraded_mode"],
+        "degradation_tier": policy["tier"],
     }
 
 async def grade_documents_node(state: AgentState) -> dict:
     """
-    CRAG GradeDocumentsNode:
-    Evaluates whether the top-4 reranked chunks actually answer masked_query
-    using openai/gpt-oss-20b with Pydantic structured output (GradeResult).
+    CRAG GradeDocumentsNode wrapped with CircuitBreaker & GracefulDegradationController:
+    Evaluates whether retrieved chunks answer masked_query, bypassing LLM grading when
+    the circuit breaker is OPEN and recording token usage when available.
     """
     query = state.get("masked_query") or state.get("query", "")
+    org_id = (state.get("org_id") or "org_nexus").strip() or "org_nexus"
     context_list = state.get("context", [])
     context_str = "\n\n".join(context_list) if context_list else "No context retrieved."
 
-    if hasattr(grader_llm, "assert_called"):
-        grade = await grader_llm.ainvoke({"query": query, "context": context_str})
-        if not isinstance(grade, GradeResult) and hasattr(grader_llm, "return_value") and isinstance(grader_llm.return_value, GradeResult):
-            grade = grader_llm.return_value
-    else:
-        chain = GRADER_PROMPT | grader_llm
-        grade = await chain.ainvoke({"query": query, "context": context_str})
+    cb = get_circuit_breaker()
+    ctrl = get_degradation_controller()
+    policy = ctrl.get_policy()
+    prior_tokens = int(state.get("tokens_used", 0) or 0)
 
-    return {"grade_result": grade}
+    if policy["bypass_llm"] or not cb.allow_request():
+        return {
+            "grade_result": GradeResult(
+                is_relevant=True,
+                score=0.5 if context_list else 0.0,
+                reasoning="Circuit breaker OPEN; bypassing LLM grader for extractive fallback.",
+            ),
+            "degraded_mode": True,
+            "degradation_tier": "EXTRACTIVE_FALLBACK",
+            "tokens_used": prior_tokens,
+        }
+
+    try:
+        if hasattr(grader_llm, "assert_called"):
+            grade = await asyncio.wait_for(
+                grader_llm.ainvoke({"query": query, "context": context_str}),
+                timeout=cb.call_timeout,
+            )
+            if not isinstance(grade, GradeResult) and hasattr(grader_llm, "return_value") and isinstance(grader_llm.return_value, GradeResult):
+                grade = grader_llm.return_value
+        else:
+            chain = GRADER_PROMPT | grader_llm
+            grade = await asyncio.wait_for(
+                chain.ainvoke({"query": query, "context": context_str}),
+                timeout=cb.call_timeout,
+            )
+
+        cb.record_success()
+        prompt_tok, comp_tok = extract_token_usage(grade)
+        added_tokens = await get_quota_tracker().record_usage(org_id, prompt_tok, comp_tok)
+        return {
+            "grade_result": grade,
+            "tokens_used": prior_tokens + added_tokens,
+        }
+    except Exception as exc:
+        cb.record_failure()
+        new_tier = ctrl.get_tier()
+        return {
+            "grade_result": GradeResult(
+                is_relevant=True,
+                score=0.0,
+                reasoning=f"LLM grader degraded fallback ({type(exc).__name__}).",
+            ),
+            "degraded_mode": True,
+            "degradation_tier": new_tier,
+            "tokens_used": prior_tokens,
+        }
 
 async def rewrite_query_node(state: AgentState) -> dict:
     """
@@ -367,10 +436,31 @@ async def rewrite_query_node(state: AgentState) -> dict:
     }
 
 async def generate_node(state: AgentState) -> dict:
-    """Generates a response using openai/gpt-oss-120b strictly grounded on retrieved hybrid context."""
+    """
+    Generates a response using openai/gpt-oss-120b strictly grounded on retrieved hybrid context,
+    protected by CircuitBreaker, GracefulDegradationController, and TenantTokenQuotaTracker.
+    """
     query = state.get("masked_query") or state.get("query", "")
-    context = "\n---\n".join(state.get("context", []))
-    
+    org_id = (state.get("org_id") or "org_nexus").strip() or "org_nexus"
+    context_list = state.get("context", [])
+    chunks = state.get("retrieved_chunks") or []
+    prior_tokens = int(state.get("tokens_used", 0) or 0)
+
+    cb = get_circuit_breaker()
+    ctrl = get_degradation_controller()
+    policy = ctrl.get_policy()
+
+    if policy["bypass_llm"] or not cb.allow_request():
+        extractive_text = ctrl.format_extractive_fallback(query, chunks=chunks, context=context_list)
+        return {
+            "response": extractive_text,
+            "needs_escalation": False,
+            "degraded_mode": True,
+            "degradation_tier": "EXTRACTIVE_FALLBACK",
+            "tokens_used": prior_tokens,
+        }
+
+    context = "\n---\n".join(context_list)
     prompt = ChatPromptTemplate.from_messages([
         ("system",
          "You are the authoritative customer support AI for Nexus RAG.\n"
@@ -385,30 +475,57 @@ async def generate_node(state: AgentState) -> dict:
     ])
     formatted_messages = prompt.format_messages(query=query, context=context)
 
-    # Ensure asynchronous invocation without blocking or unawaited coroutines
-    if hasattr(generator_llm, "assert_called"):
-        res = await generator_llm.ainvoke(formatted_messages)
-        if not hasattr(res, "content") and hasattr(generator_llm, "return_value") and hasattr(generator_llm.return_value, "content"):
-            res = generator_llm.return_value
-    else:
-        res = await generator_llm.ainvoke(formatted_messages)
+    try:
+        # Ensure asynchronous invocation with circuit-breaker timeout guard
+        if hasattr(generator_llm, "assert_called"):
+            res = await asyncio.wait_for(
+                generator_llm.ainvoke(formatted_messages),
+                timeout=cb.call_timeout,
+            )
+            if not hasattr(res, "content") and hasattr(generator_llm, "return_value") and hasattr(generator_llm.return_value, "content"):
+                res = generator_llm.return_value
+        else:
+            res = await asyncio.wait_for(
+                generator_llm.ainvoke(formatted_messages),
+                timeout=cb.call_timeout,
+            )
 
-    if asyncio.iscoroutine(res):
-        res = await res
+        if asyncio.iscoroutine(res):
+            res = await res
 
-    # Extract response as a str before calling response.lower()
-    if hasattr(res, "content"):
-        content_val = res.content
-        if asyncio.iscoroutine(content_val):
-            content_val = await content_val
-        response = str(content_val)
-    elif isinstance(res, str):
-        response = res
-    else:
-        response = str(res)
-    
-    needs_escalation = "supervisor" in response.lower() or "not sure" in response.lower()
-    return {"response": response, "needs_escalation": needs_escalation}
+        # Extract response as a str before calling response.lower()
+        if hasattr(res, "content"):
+            content_val = res.content
+            if asyncio.iscoroutine(content_val):
+                content_val = await content_val
+            response = str(content_val)
+        elif isinstance(res, str):
+            response = res
+        else:
+            response = str(res)
+
+        cb.record_success()
+        prompt_tok, comp_tok = extract_token_usage(res)
+        added_tokens = await get_quota_tracker().record_usage(org_id, prompt_tok, comp_tok)
+
+        needs_escalation = "supervisor" in response.lower() or "not sure" in response.lower()
+        return {
+            "response": response,
+            "needs_escalation": needs_escalation,
+            "degraded_mode": policy["degraded_mode"],
+            "degradation_tier": policy["tier"],
+            "tokens_used": prior_tokens + added_tokens,
+        }
+    except Exception:
+        cb.record_failure()
+        extractive_text = ctrl.format_extractive_fallback(query, chunks=chunks, context=context_list)
+        return {
+            "response": extractive_text,
+            "needs_escalation": False,
+            "degraded_mode": True,
+            "degradation_tier": "EXTRACTIVE_FALLBACK" if cb.get_state()["state"] == "OPEN" else ctrl.get_tier(),
+            "tokens_used": prior_tokens,
+        }
 
 async def human_review_node(state: AgentState) -> dict:
     """HITL Escalation Node (Paused via interrupt_before=["human_review_node"])."""
@@ -484,17 +601,22 @@ workflow.add_edge("retrieve", "grade_documents")
 def route_after_grade(state: AgentState) -> str:
     """
     CRAG Routing Logic:
+    - If degraded_mode / EXTRACTIVE_FALLBACK -> proceed directly to generate (extractive fallback)
     - If chunks pass grading (is_relevant == True) -> proceed to generate
-    - If chunks fail grading and retry_count < 1 -> rewrite_query (loop back to retrieve)
-    - If chunks fail grading and retry_count >= 1 -> human_review_node
+    - If chunks fail grading and retry_count < policy["max_retries"] -> rewrite_query
+    - Otherwise -> human_review_node
     """
     grade = state.get("grade_result")
     retry_count = state.get("retry_count", 0)
+    policy = get_degradation_controller().get_policy()
+
+    if state.get("degraded_mode") and policy["tier"] == "EXTRACTIVE_FALLBACK":
+        return "generate"
 
     if grade and grade.is_relevant:
         return "generate"
 
-    if retry_count < 1:
+    if retry_count < policy["max_retries"]:
         return "rewrite_query"
 
     return "human_review_node"
