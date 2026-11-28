@@ -4,7 +4,7 @@ import axios from 'axios';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
   Send, Shield, ShieldCheck, User, Bot, AlertTriangle, 
-  CheckCircle, 
+  CheckCircle, Cpu,
   Layers, Database, Zap, Activity, 
   ChevronRight, Sparkles, MessageSquare,
   UploadCloud, FileText, Globe, RotateCcw, Lock,
