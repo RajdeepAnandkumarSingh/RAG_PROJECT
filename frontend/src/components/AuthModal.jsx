@@ -253,29 +253,29 @@ export default function AuthModal({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.94, y: 14 }}
             transition={{ type: 'spring', stiffness: 340, damping: 28, mass: 0.8 }}
-            className={`relative w-full max-w-md rounded-2xl border shadow-2xl overflow-hidden backdrop-blur-xl ${
+            className={`relative w-full max-w-md rounded-2xl border overflow-hidden stripe-elevation ${
               isDark
-                ? 'bg-[#0B1120]/95 border-[#1E293B] text-slate-100 shadow-emerald-950/35'
-                : 'bg-white/95 border-emerald-200/80 text-slate-900 shadow-emerald-900/10'
+                ? 'bg-[#111827] border-[#1E293B] text-slate-100'
+                : 'bg-white border-slate-200 text-[#0A2540]'
             }`}
           >
             {/* Header */}
             <div
               className={`p-5 border-b flex items-center justify-between ${
                 isDark
-                  ? 'border-[#1E293B] bg-[#0F1629]/80'
-                  : 'border-emerald-100 bg-emerald-50/40'
+                  ? 'border-[#1E293B] bg-[#0B1120]'
+                  : 'border-slate-200 bg-[#F6F9FC]'
               }`}
             >
               <div className="flex items-center gap-3">
                 <div
                   className={`w-10 h-10 rounded-xl border flex items-center justify-center ${
                     isDark
-                      ? 'bg-accent-emerald/15 border-accent-emerald/30'
-                      : 'bg-emerald-100/80 border-emerald-200'
+                      ? 'bg-[#635BFF]/15 border-[#635BFF]/30 text-[#635BFF]'
+                      : 'bg-[#533AFD]/10 border-[#533AFD]/20 text-[#533AFD]'
                   }`}
                 >
-                  <Shield className="w-5 h-5 text-accent-emerald" />
+                  <Shield className="w-5 h-5" />
                 </div>
                 <div>
                   <div className="flex items-center gap-2">
@@ -283,14 +283,14 @@ export default function AuthModal({
                     <span
                       className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase border ${
                         isDark
-                          ? 'bg-accent-cyan/15 text-accent-cyan border-accent-cyan/30'
-                          : 'bg-cyan-50 text-cyan-700 border-cyan-200'
+                          ? 'bg-[#635BFF]/15 text-indigo-300 border-[#635BFF]/30'
+                          : 'bg-[#533AFD]/10 text-[#533AFD] border-[#533AFD]/20'
                       }`}
                     >
                       RBAC
                     </span>
                   </div>
-                  <p className={`text-xs ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                  <p className={`text-xs ${isDark ? 'text-slate-400' : 'text-[#425466]'}`}>
                     {activeTab === 'register_org'
                       ? 'Create Isolated Tenant Workspace & Supervisor'
                       : `Signing in to ${activeOrg?.name || 'Nexus Enterprise'}`}
@@ -305,7 +305,7 @@ export default function AuthModal({
                 className={`p-2 rounded-xl border transition-colors disabled:opacity-40 ${
                   isDark
                     ? 'border-white/10 hover:bg-white/10 text-slate-400 hover:text-white'
-                    : 'border-emerald-200/80 hover:bg-emerald-50 text-slate-600 hover:text-slate-900'
+                    : 'border-slate-200 hover:bg-slate-100 text-[#425466] hover:text-[#0A2540]'
                 }`}
                 title="Close (Esc)"
               >
@@ -776,7 +776,7 @@ export default function AuthModal({
                   disabled={
                     isDisabled || (requiresPasswordChecklist && !allPasswordChecksPassed)
                   }
-                  className="w-full py-2.5 rounded-xl bg-gradient-to-r from-accent-emerald to-indigo-600 hover:brightness-110 active:scale-[0.99] text-white font-bold text-xs flex items-center justify-center gap-2 transition-all disabled:opacity-45 disabled:pointer-events-none shadow-md shadow-emerald-500/20"
+                  className="w-full py-2.5 rounded-xl bg-[#533AFD] hover:bg-[#432CE0] dark:bg-[#635BFF] dark:hover:bg-[#533AFD] active:scale-[0.99] text-white font-bold text-xs flex items-center justify-center gap-2 transition-all disabled:opacity-45 disabled:pointer-events-none shadow-sm stripe-ease"
                 >
                   {submitting === 'form' ? (
                     <>

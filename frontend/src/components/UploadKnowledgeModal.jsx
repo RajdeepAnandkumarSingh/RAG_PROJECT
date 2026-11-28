@@ -388,29 +388,29 @@ export default function UploadKnowledgeModal({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.94, y: 14 }}
             transition={{ type: 'spring', stiffness: 340, damping: 28, mass: 0.8 }}
-            className={`relative w-full max-w-xl rounded-2xl border shadow-2xl overflow-hidden backdrop-blur-md ${
+            className={`relative w-full max-w-xl rounded-2xl border overflow-hidden stripe-elevation ${
               isDark
-                ? 'bg-[#0B1120]/95 border-[#1E293B] text-slate-100 shadow-emerald-950/30'
-                : 'bg-white/95 border-emerald-200/80 text-slate-900 shadow-emerald-900/10'
+                ? 'bg-[#111827] border-[#1E293B] text-slate-100'
+                : 'bg-white border-slate-200 text-[#0A2540]'
             }`}
           >
             {/* Header */}
             <div
               className={`p-5 border-b flex items-center justify-between ${
                 isDark
-                  ? 'border-[#1E293B] bg-[#0F1629]/80'
-                  : 'border-emerald-100 bg-emerald-50/40'
+                  ? 'border-[#1E293B] bg-[#0B1120]'
+                  : 'border-slate-200 bg-[#F6F9FC]'
               }`}
             >
               <div className="flex items-center gap-3">
                 <div
                   className={`w-10 h-10 rounded-xl border flex items-center justify-center ${
                     isDark
-                      ? 'bg-accent-emerald/15 border-accent-emerald/30'
-                      : 'bg-emerald-100/80 border-emerald-200'
+                      ? 'bg-[#635BFF]/15 border-[#635BFF]/30 text-[#635BFF]'
+                      : 'bg-[#533AFD]/10 border-[#533AFD]/20 text-[#533AFD]'
                   }`}
                 >
-                  <UploadCloud className="w-5 h-5 text-accent-emerald" />
+                  <UploadCloud className="w-5 h-5" />
                 </div>
                 <div>
                   <div className="flex items-center gap-2">
@@ -420,8 +420,8 @@ export default function UploadKnowledgeModal({
                     <span
                       className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase border ${
                         isDark
-                          ? 'bg-accent-emerald/15 text-accent-emerald border-accent-emerald/30'
-                          : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          ? 'bg-[#635BFF]/15 text-indigo-300 border-[#635BFF]/30'
+                          : 'bg-[#533AFD]/10 text-[#533AFD] border-[#533AFD]/20'
                       }`}
                     >
                       Hybrid Ingest
@@ -429,10 +429,10 @@ export default function UploadKnowledgeModal({
                   </div>
                   <p
                     className={`text-xs ${
-                      isDark ? 'text-slate-400' : 'text-slate-600'
+                      isDark ? 'text-slate-400' : 'text-[#425466]'
                     }`}
                   >
-                    Index into <strong className={isDark ? 'text-slate-200' : 'text-slate-800'}>{activeOrg?.name || 'Nexus Enterprise'}</strong> (ChromaDB + BM25 or SQLite).
+                    Index into <strong className={isDark ? 'text-slate-100' : 'text-[#0A2540]'}>{activeOrg?.name || 'Nexus Enterprise'}</strong> (ChromaDB + BM25 or SQLite).
                   </p>
                 </div>
               </div>
@@ -444,7 +444,7 @@ export default function UploadKnowledgeModal({
                 className={`p-2 rounded-xl border transition-colors disabled:opacity-40 ${
                   isDark
                     ? 'border-white/10 hover:bg-white/10 text-slate-400 hover:text-white'
-                    : 'border-emerald-200/80 hover:bg-emerald-50 text-slate-600 hover:text-slate-900'
+                    : 'border-slate-200 hover:bg-slate-100 text-[#425466] hover:text-[#0A2540]'
                 }`}
                 title="Close (Esc)"
               >
@@ -612,14 +612,14 @@ export default function UploadKnowledgeModal({
                   </div>
 
                   <span
-                    className={`mt-1 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
+                    className={`mt-1 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold border transition-colors stripe-ease ${
                       !isSupervisor
                         ? isDark
                           ? 'bg-slate-800/70 border-slate-700 text-slate-400'
                           : 'bg-slate-100 border-slate-200 text-slate-500'
                         : isDark
-                        ? 'bg-accent-emerald/15 border-accent-emerald/30 text-accent-emerald group-hover:bg-accent-emerald/25'
-                        : 'bg-emerald-600 border-emerald-600 text-white group-hover:bg-emerald-700'
+                        ? 'bg-[#635BFF] border-[#635BFF] text-white group-hover:bg-[#533AFD]'
+                        : 'bg-[#533AFD] border-[#533AFD] text-white group-hover:bg-[#432CE0]'
                     }`}
                   >
                     <Sparkles className="w-3.5 h-3.5" />

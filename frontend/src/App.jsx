@@ -4,21 +4,53 @@ import axios from 'axios';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
   Send, Shield, ShieldCheck, User, Bot, AlertTriangle, 
-  CheckCircle, Cpu, 
+  CheckCircle, 
   Layers, Database, Zap, Activity, 
   ChevronRight, Sparkles, MessageSquare,
   UploadCloud, FileText, Globe, RotateCcw, Lock,
   Sun, Moon, Terminal, LogIn, LogOut,
-  Building2, ChevronDown, Check, PlusCircle
+  ChevronDown, Check, PlusCircle,
+  Volume2, Square
 } from 'lucide-react';
 import RetrievalInspector from './components/RetrievalInspector';
 import PipelineArchitectureModal from './components/PipelineArchitectureModal';
 import LivePipelineStrip from './components/LivePipelineStrip';
 import UploadKnowledgeModal from './components/UploadKnowledgeModal';
-import SpotlightTiltCard from './components/SpotlightTiltCard';
+import VoiceInputButton from './components/VoiceInputButton';
 import AnimatedCounter from './components/AnimatedCounter';
 import AuthModal from './components/AuthModal';
 import { AuthProvider, DEFAULT_GUARDRAIL_PRESETS, useAuth } from './context/AuthContext';
+
+function getOrgBrandMeta(org) {
+  const slug = (org?.slug || 'nexus').toLowerCase();
+  const name = org?.name || 'Nexus Enterprise';
+  if (slug === 'nexus' || org?.org_id === 'org_nexus') {
+    return {
+      monogram: 'N',
+      gradient: 'from-[#533AFD] to-[#059669]',
+      pillClass: 'bg-[#533AFD]/10 text-[#533AFD] border-[#533AFD]/25 dark:bg-[#635BFF]/20 dark:text-indigo-300 dark:border-[#635BFF]/35',
+    };
+  }
+  if (slug === 'amazon' || org?.org_id === 'org_amazon') {
+    return {
+      monogram: 'A',
+      gradient: 'from-amber-500 to-orange-500',
+      pillClass: 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/35',
+    };
+  }
+  if (slug === 'flipkart' || org?.org_id === 'org_flipkart') {
+    return {
+      monogram: 'F',
+      gradient: 'from-blue-600 to-sky-500',
+      pillClass: 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-500/15 dark:text-blue-300 dark:border-blue-500/35',
+    };
+  }
+  return {
+    monogram: (name.trim()[0] || slug[0] || 'O').toUpperCase(),
+    gradient: 'from-[#533AFD] to-indigo-500',
+    pillClass: 'bg-[#533AFD]/10 text-[#533AFD] border-[#533AFD]/25 dark:bg-[#635BFF]/20 dark:text-indigo-300 dark:border-[#635BFF]/35',
+  };
+}
 
 const PRESET_GRID_VARIANTS = {
   hidden: { opacity: 0 },
@@ -49,6 +81,23 @@ const PRESET_CARD_VARIANTS = {
 const API_BASE_URL = (import.meta.env.VITE_API_URL || "http://localhost:8000")
   .trim()
   .replace(/\/+$/, "");
+
+function stripMarkdownForSpeech(rawText) {
+  if (!rawText || typeof rawText !== 'string') return '';
+  return rawText
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/^\s{0,3}>\s?/gm, '')
+    .replace(/^\s*[-*+]\s+/gm, '')
+    .replace(/^\s*\d+\.\s+/gm, '')
+    .replace(/(\*\*|__|\*|_|~~)/g, '')
+    .replace(/\|/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 function createInitialStages(thread = "") {
   return {
@@ -145,10 +194,11 @@ function NexusControlPlane() {
 
   const [theme, setTheme] = useState(() => {
     if (typeof window !== 'undefined') {
-      return localStorage.getItem('nexus_rag_theme') || 'dark';
+      return localStorage.getItem('nexus_rag_theme') || 'light';
     }
-    return 'dark';
+    return 'light';
   });
+  const [presetFilter, setPresetFilter] = useState('all');
 
   const [query, setQuery] = useState("");
   const [messages, setMessages] = useState([]);
@@ -198,6 +248,7 @@ function NexusControlPlane() {
   const [customPrompts, setCustomPrompts] = useState([]);
   const [uploading, setUploading] = useState(false);
   const [uploadStatus, setUploadStatus] = useState(null);
+  const [speakingMsgId, setSpeakingMsgId] = useState(null);
 
   // Stage tracking for Retrieval Inspector, Live Strip, and Architecture Visualizer
   const [activeStages, setActiveStages] = useState(() => createInitialStages());
@@ -253,14 +304,27 @@ function NexusControlPlane() {
       setLatestQuery("");
       setCustomPrompts([]);
       setUploadStatus(null);
+      setPresetFilter('all');
       setActiveStages(createInitialStages(freshThread));
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+      setSpeakingMsgId(null);
     }
   }, [activeOrg?.org_id]);
+
+  useEffect(() => {
+    return () => {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
 
   const updateOrgMenuPosition = useCallback(() => {
     if (!orgTriggerRef.current || typeof window === 'undefined') return;
     const rect = orgTriggerRef.current.getBoundingClientRect();
-    const menuWidth = 264;
+    const menuWidth = 272;
     const clampedLeft = Math.min(
       Math.max(12, rect.right - menuWidth),
       Math.max(12, window.innerWidth - menuWidth - 12)
@@ -310,6 +374,34 @@ function NexusControlPlane() {
   const toggleTheme = () => {
     setTheme(prev => prev === 'dark' ? 'light' : 'dark');
   };
+
+  const handleToggleSpeak = useCallback(
+    (msg) => {
+      if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+        return;
+      }
+      const synth = window.speechSynthesis;
+      synth.cancel();
+
+      if (speakingMsgId === msg.id) {
+        setSpeakingMsgId(null);
+        return;
+      }
+
+      const cleanText = stripMarkdownForSpeech(msg.content);
+      if (!cleanText) return;
+
+      const utterance = new SpeechSynthesisUtterance(cleanText);
+      utterance.rate = 1.0;
+      utterance.pitch = 1.0;
+      utterance.onend = () => setSpeakingMsgId((prev) => (prev === msg.id ? null : prev));
+      utterance.onerror = () => setSpeakingMsgId((prev) => (prev === msg.id ? null : prev));
+
+      setSpeakingMsgId(msg.id);
+      synth.speak(utterance);
+    },
+    [speakingMsgId]
+  );
 
   const openAuthModal = (banner = "", tab = "signin") => {
     setAuthModalBanner(banner);
@@ -666,6 +758,13 @@ function NexusControlPlane() {
 
   const activeTenantPresetList = (tenantPresets || []).map(decoratePresetCard);
   const combinedPresetCards = [...activeTenantPresetList, ...activeGuardrailList];
+  const displayedPresetCards =
+    presetFilter === 'tenant'
+      ? activeTenantPresetList
+      : presetFilter === 'guardrails'
+      ? activeGuardrailList
+      : combinedPresetCards;
+  const activeBrand = getOrgBrandMeta(activeOrg);
 
   const handleSupervisorResume = async (threadToResume, overrideMessage) => {
     setIsResuming(true);
@@ -720,10 +819,10 @@ function NexusControlPlane() {
   };
 
   return (
-    <div className={`relative flex h-screen overflow-hidden selection:bg-accent-emerald/30 transition-colors ${
-      isDark ? 'bg-[#070A14] text-slate-100' : 'bg-[#F7FAF8] text-slate-900'
+    <div className={`relative flex h-screen overflow-hidden selection:bg-[#533AFD]/20 transition-colors stripe-ease ${
+      isDark ? 'bg-[#090D16] text-[#F8FAFC]' : 'bg-[#F6F9FC] text-[#0A2540]'
     }`}>
-      {/* Non-blocking Drifting Radial Aurora Mesh Backdrop */}
+      {/* Architectural Dot-Grid + Soft Accent Backdrop */}
       <div className="bg-mesh" aria-hidden="true">
         <div className="aurora-layer aurora-layer-primary" />
         <div className="aurora-layer aurora-layer-secondary" />
@@ -787,62 +886,43 @@ function NexusControlPlane() {
 
       {/* Main AI Observability & Control Plane Area */}
       <main className="flex-1 flex flex-col relative z-10 overflow-hidden">
-        {/* Top Header Bar */}
-        <header className={`relative z-50 overflow-visible h-20 border-b px-8 flex items-center justify-between backdrop-blur-md transition-colors ${
-          isDark 
-            ? 'bg-[#0F1629]/85 border-[#1E293B]' 
-            : 'bg-white/90 border-emerald-200/75 shadow-xs'
+        {/* Flush Top Command Bar (h-14) */}
+        <header className={`sticky top-0 z-50 h-14 overflow-visible border-b px-6 flex items-center justify-between backdrop-blur-md transition-colors stripe-ease ${
+          isDark
+            ? 'bg-[#0B1120]/95 border-[#1E293B]'
+            : 'bg-white/95 border-slate-200/90'
         }`}>
           {/* Logo & System Identity */}
-          <div className="flex items-center gap-4">
-            <div className="relative">
-              <div className="w-11 h-11 bg-gradient-to-tr from-accent-emerald to-indigo-600 rounded-xl flex items-center justify-center shadow-lg shadow-emerald-500/20">
-                <Shield className="text-white w-5 h-5" />
-              </div>
-              <div className={`absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 bg-accent-emerald rounded-full border-2 ${
-                isDark ? 'border-[#070A14]' : 'border-white'
-              }`} />
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-8 h-8 bg-gradient-to-tr from-[#533AFD] to-[#059669] rounded-xl flex items-center justify-center shadow-sm flex-shrink-0">
+              <Shield className="text-white w-4 h-4" />
             </div>
 
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className={`text-base font-extrabold tracking-tight ${
-                  isDark 
-                    ? 'bg-gradient-to-r from-white via-emerald-100 to-slate-400 bg-clip-text text-transparent' 
-                    : 'text-slate-900'
-                }`}>
-                  NEXUS RAG
-                </h1>
-                <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase tracking-wider border ${
-                  isDark 
-                    ? 'bg-accent-emerald/15 text-emerald-300 border-accent-emerald/30' 
-                    : 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                }`}>
-                  CONTROL PLANE v2.0
-                </span>
-              </div>
-              
-              <div className="flex items-center gap-3 text-xs mt-0.5">
-                <span className={`flex items-center gap-1 font-medium ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                  <Cpu className="w-3 h-3 text-primary-light" />
-                  Groq + LangGraph Engine
-                </span>
-                <span className={`w-1 h-1 rounded-full ${isDark ? 'bg-slate-700' : 'bg-emerald-300'}`} />
-                <span className={`flex items-center gap-1 font-medium ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                  <Zap className="w-3 h-3 text-accent-emerald" />
-                  SSE Live Pipeline
-                </span>
-                <span className={`w-1 h-1 rounded-full ${isDark ? 'bg-slate-700' : 'bg-emerald-300'}`} />
-                <span className={`text-[10px] font-mono ${isDark ? 'text-slate-500' : 'text-slate-500'}`}>
-                  {threadId}
-                </span>
-              </div>
+            <div className="flex items-center gap-2.5 min-w-0">
+              <h1 className={`text-sm font-extrabold tracking-tight ${
+                isDark ? 'text-white' : 'text-[#0A2540]'
+              }`}>
+                NEXUS RAG
+              </h1>
+              <span className={`hidden sm:inline-flex px-2 py-0.5 rounded-md text-[10px] font-mono font-bold uppercase tracking-wider border ${
+                isDark
+                  ? 'bg-[#635BFF]/15 text-indigo-300 border-[#635BFF]/30'
+                  : 'bg-[#533AFD]/10 text-[#533AFD] border-[#533AFD]/20'
+              }`}>
+                CONTROL PLANE v2.0
+              </span>
+              <span className={`hidden lg:inline-flex items-center gap-1.5 text-[10px] font-mono tabular-nums px-2 py-0.5 rounded-md border ${
+                isDark ? 'bg-[#111827] border-slate-800 text-slate-400' : 'bg-[#F6F9FC] border-slate-200 text-[#425466]'
+              }`}>
+                <Zap className="w-3 h-3 text-[#059669]" />
+                {threadId}
+              </span>
             </div>
           </div>
-          
+
           {/* Action Toolbar */}
-          <div className="flex items-center gap-2.5 overflow-visible">
-             {/* Multi-Tenant Workspace Switcher */}
+          <div className="flex items-center gap-2 overflow-visible">
+             {/* Tata Neu Multi-Brand Workspace Hub Switcher */}
              <div className="relative overflow-visible">
                <button
                  ref={orgTriggerRef}
@@ -857,27 +937,25 @@ function NexusControlPlane() {
                  aria-haspopup="listbox"
                  aria-expanded={orgMenuOpen}
                  title="Switch Organization Workspace or Register New Org"
-                 className={`flex items-center gap-2 px-3 py-1.5 rounded-xl transition-all border text-xs font-bold disabled:opacity-50 ${
+                 className={`flex items-center gap-2 pl-1.5 pr-2.5 py-1 rounded-full transition-all border text-xs font-bold disabled:opacity-50 stripe-ease ${
                    isDark
-                     ? 'bg-[#0B1120] hover:bg-[#141D35] border-accent-emerald/40 text-white shadow-sm shadow-emerald-950/30'
-                     : 'bg-white hover:bg-emerald-50 border-emerald-400 text-slate-900 shadow-xs'
+                     ? 'bg-[#111827] hover:bg-[#182235] border-[#1E293B] hover:border-[#635BFF]/50 text-white'
+                     : 'bg-white hover:bg-[#F6F9FC] border-slate-200 hover:border-[#533AFD]/45 text-[#0A2540] shadow-2xs'
                  }`}
                >
-                 <Building2 className="w-3.5 h-3.5 text-accent-emerald flex-shrink-0" />
-                 <span className="max-w-[140px] truncate">{activeOrg?.name || 'Nexus Enterprise'}</span>
+                 <span className={`w-6 h-6 rounded-full bg-gradient-to-tr ${activeBrand.gradient} text-white text-[11px] font-extrabold flex items-center justify-center flex-shrink-0 shadow-xs`}>
+                   {activeBrand.monogram}
+                 </span>
+                 <span className="max-w-[130px] truncate">{activeOrg?.name || 'Nexus Enterprise'}</span>
                  <span
-                   className={`hidden md:inline-block px-1.5 py-0.5 rounded text-[9px] font-mono uppercase border ${
-                     isDark
-                       ? 'bg-accent-emerald/15 text-emerald-300 border-accent-emerald/30'
-                       : 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                   }`}
+                   className={`hidden md:inline-block px-1.5 py-0.5 rounded-full text-[9px] font-mono tabular-nums uppercase border ${activeBrand.pillClass}`}
                  >
                    {activeOrg?.slug || 'nexus'}
                  </span>
                  <ChevronDown
                    className={`w-3.5 h-3.5 transition-transform ${
                      orgMenuOpen ? 'rotate-180' : ''
-                   } ${isDark ? 'text-slate-400' : 'text-slate-600'}`}
+                   } ${isDark ? 'text-slate-400' : 'text-[#425466]'}`}
                  />
                </button>
 
@@ -892,32 +970,33 @@ function NexusControlPlane() {
                          initial={{ opacity: 0, y: -4, scale: 0.97 }}
                          animate={{ opacity: 1, y: 0, scale: 1 }}
                          exit={{ opacity: 0, y: -4, scale: 0.97 }}
-                         transition={{ duration: 0.15 }}
+                         transition={{ duration: 0.16, ease: [0.25, 1, 0.5, 1] }}
                          style={{
                            position: 'fixed',
                            top: `${orgMenuCoords.top}px`,
                            left: `${orgMenuCoords.left}px`,
-                           width: '264px',
+                           width: '272px',
                          }}
                          className={`z-[999] rounded-2xl border shadow-2xl overflow-hidden backdrop-blur-xl ${
                            isDark
-                             ? 'bg-slate-900/98 border-slate-700/80 text-slate-100 shadow-black/70'
-                             : 'bg-white/98 border-slate-200 text-slate-900 shadow-slate-900/15'
+                             ? 'bg-[#111827]/98 border-[#1E293B] text-slate-100 shadow-black/70'
+                             : 'bg-white/98 border-slate-200 text-[#0A2540] shadow-[0_14px_34px_-6px_rgba(10,37,64,0.16)]'
                          }`}
                        >
                          <div
                            className={`px-3.5 py-2 border-b text-[10px] font-mono font-bold uppercase tracking-wider ${
                              isDark
-                               ? 'border-slate-700/80 text-slate-400 bg-slate-950/60'
-                               : 'border-slate-200 text-slate-600 bg-slate-50/90'
+                               ? 'border-[#1E293B] text-slate-400 bg-[#090D16]'
+                               : 'border-slate-200 text-[#425466] bg-[#F6F9FC]'
                            }`}
                          >
-                           Active Tenant Workspace
+                           Multi-Brand Workspace Hub
                          </div>
 
                          <div className="p-1.5 space-y-0.5 max-h-60 overflow-y-auto">
                            {organizations.map((org) => {
                              const isSelected = org.org_id === activeOrg?.org_id;
+                             const brand = getOrgBrandMeta(org);
                              return (
                                <button
                                  key={org.org_id}
@@ -925,27 +1004,32 @@ function NexusControlPlane() {
                                  role="option"
                                  aria-selected={isSelected}
                                  onClick={() => handleWorkspaceSelect(org)}
-                                 className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-semibold transition-colors text-left ${
+                                 className={`w-full flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-xl text-xs font-semibold transition-colors text-left ${
                                    isSelected
                                      ? isDark
-                                       ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                                       : 'bg-emerald-50 text-emerald-900 border border-emerald-300'
+                                       ? 'bg-[#635BFF]/20 text-white border border-[#635BFF]/40'
+                                       : 'bg-[#533AFD]/10 text-[#0A2540] border border-[#533AFD]/30'
                                      : isDark
-                                     ? 'hover:bg-slate-800/90 text-slate-100 border border-transparent'
-                                     : 'hover:bg-slate-100 text-slate-800 border border-transparent'
+                                     ? 'hover:bg-slate-800/80 text-slate-200 border border-transparent'
+                                     : 'hover:bg-[#F6F9FC] text-[#0A2540] border border-transparent'
                                  }`}
                                >
-                                 <div className="min-w-0">
-                                   <div className="truncate">{org.name}</div>
-                                   <div
-                                     className={`text-[10px] font-mono ${
-                                       isDark ? 'text-slate-400' : 'text-slate-500'
-                                     }`}
-                                   >
-                                     slug: {org.slug}
+                                 <div className="flex items-center gap-2.5 min-w-0">
+                                   <span className={`w-6 h-6 rounded-full bg-gradient-to-tr ${brand.gradient} text-white text-[10px] font-extrabold flex items-center justify-center flex-shrink-0`}>
+                                     {brand.monogram}
+                                   </span>
+                                   <div className="min-w-0">
+                                     <div className="truncate">{org.name}</div>
+                                     <div
+                                       className={`text-[10px] font-mono tabular-nums ${
+                                         isDark ? 'text-slate-400' : 'text-[#425466]'
+                                       }`}
+                                     >
+                                       {org.org_id} · /{org.slug}
+                                     </div>
                                    </div>
                                  </div>
-                                 {isSelected && <Check className="w-4 h-4 text-accent-emerald flex-shrink-0" />}
+                                 {isSelected && <Check className="w-4 h-4 text-[#533AFD] dark:text-[#635BFF] flex-shrink-0" />}
                                </button>
                              );
                            })}
@@ -953,7 +1037,7 @@ function NexusControlPlane() {
 
                          <div
                            className={`p-1.5 border-t ${
-                             isDark ? 'border-slate-700/80 bg-slate-950/50' : 'border-slate-200 bg-slate-50/80'
+                             isDark ? 'border-[#1E293B] bg-[#090D16]' : 'border-slate-200 bg-[#F6F9FC]'
                            }`}
                          >
                            <button
@@ -961,8 +1045,8 @@ function NexusControlPlane() {
                              onClick={handleNewOrganizationClick}
                              className={`w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold transition-colors ${
                                isDark
-                                 ? 'text-accent-cyan hover:bg-accent-cyan/15'
-                                 : 'text-emerald-700 hover:bg-emerald-100/80'
+                                 ? 'text-indigo-300 hover:bg-[#635BFF]/15'
+                                 : 'text-[#533AFD] hover:bg-[#533AFD]/10'
                              }`}
                            >
                              <PlusCircle className="w-4 h-4 flex-shrink-0" />
@@ -983,79 +1067,30 @@ function NexusControlPlane() {
                    initial={{ opacity: 0, scale: 0.92, x: 8 }}
                    animate={{ opacity: 1, scale: 1, x: 0 }}
                    exit={{ opacity: 0, scale: 0.92, x: 8 }}
-                   className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-medium transition-all ${
+                   className={`hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-medium transition-all ${
                      uploadStatus.type === 'success'
-                       ? isDark ? 'bg-accent-emerald/10 border-accent-emerald/30 text-accent-emerald' : 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                       ? isDark ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300' : 'bg-emerald-50 border-emerald-200 text-emerald-800'
                        : uploadStatus.type === 'error'
-                       ? isDark ? 'bg-red-500/10 border-red-500/30 text-red-400' : 'bg-red-50 border-red-300 text-red-700'
-                       : isDark ? 'bg-primary/10 border-primary/30 text-primary-light animate-pulse' : 'bg-emerald-50 border-emerald-300 text-emerald-700 animate-pulse'
+                       ? isDark ? 'bg-rose-500/15 border-rose-500/30 text-rose-300' : 'bg-rose-50 border-rose-200 text-rose-700'
+                       : isDark ? 'bg-[#635BFF]/15 border-[#635BFF]/35 text-indigo-300' : 'bg-[#533AFD]/10 border-[#533AFD]/25 text-[#533AFD]'
                    }`}
                  >
-                   {uploadStatus.type === 'uploading' && <Activity className="w-3.5 h-3.5 animate-spin" />}
-                   {uploadStatus.type === 'success' && <CheckCircle className="w-3.5 h-3.5" />}
-                   {uploadStatus.type === 'error' && <AlertTriangle className="w-3.5 h-3.5" />}
-                   <span className="max-w-[180px] truncate">{uploadStatus.message}</span>
+                   {uploadStatus.type === 'uploading' && <Activity className="w-3 h-3 animate-spin" />}
+                   {uploadStatus.type === 'success' && <CheckCircle className="w-3 h-3" />}
+                   {uploadStatus.type === 'error' && <AlertTriangle className="w-3 h-3" />}
+                   <span className="max-w-[160px] truncate">{uploadStatus.message}</span>
                  </motion.div>
                )}
              </AnimatePresence>
-
-             {/* Interactive Architecture Modal Button */}
-             <button
-                onClick={() => setShowArchitectureModal(true)}
-                title="Inspect LangGraph State Machine Architecture"
-                className={`flex items-center gap-2 px-3 py-1.5 rounded-xl transition-all border text-xs font-semibold ${
-                  isDark
-                    ? 'bg-white/5 hover:bg-white/10 active:scale-95 border-white/10 text-slate-200 hover:text-white'
-                    : 'bg-white/90 hover:bg-emerald-50 active:scale-95 border-emerald-200 text-slate-700 hover:text-slate-900 shadow-xs'
-                }`}
-              >
-                <Layers className="w-3.5 h-3.5 text-accent-cyan" />
-                <span>Architecture</span>
-             </button>
-
-             {/* Upload Knowledge Base Modal Button */}
-             <button
-                onClick={() => setShowUploadModal(true)}
-                title="Upload Knowledge Base (.pdf, .xlsx, .xls, .csv, .md, .txt)"
-                className={`flex items-center gap-2 px-3 py-1.5 rounded-xl transition-all border text-xs font-semibold ${
-                  isDark
-                    ? 'bg-white/5 hover:bg-white/10 active:scale-95 border-white/10 text-slate-200 hover:text-white'
-                    : 'bg-white/90 hover:bg-emerald-50 active:scale-95 border-emerald-200 text-slate-700 hover:text-slate-900 shadow-xs'
-                }`}
-              >
-                <UploadCloud className={`w-3.5 h-3.5 text-accent-emerald ${uploading ? 'animate-bounce' : ''}`} />
-                <span>Upload Docs</span>
-             </button>
-
-             {/* New Session Button */}
-             <button 
-                onClick={() => {
-                  const freshThread = "session_" + Math.random().toString(36).substring(2, 9);
-                  setThreadId(freshThread);
-                  setMessages([]);
-                  setRetrievedChunks([]);
-                  setIntent("");
-                  setLatestQuery("");
-                  setActiveStages(createInitialStages(freshThread));
-                }}
-                title="Reset Thread Session"
-                className={`px-3 py-1.5 rounded-xl transition-all border text-xs font-mono ${
-                  isDark
-                    ? 'border-white/10 hover:bg-white/5 text-slate-400 hover:text-slate-200'
-                    : 'border-emerald-200 hover:bg-emerald-50 text-slate-700 hover:text-slate-900 bg-white/90 shadow-xs'
-                }`}
-              >
-                New Session
-             </button>
 
              {/* Dark / Light Mode Toggle Button */}
              <button
                 onClick={toggleTheme}
                 title={`Switch to ${isDark ? 'Light' : 'Dark'} Mode`}
-                className={`p-2 rounded-xl border transition-all ${
-                  isDark 
-                    ? 'border-white/10 bg-white/5 hover:bg-white/10 text-amber-400' 
-                    : 'border-emerald-200 bg-white/90 hover:bg-emerald-50 text-slate-700 shadow-xs'
+                className={`p-2 rounded-xl border transition-all stripe-ease ${
+                  isDark
+                    ? 'border-[#1E293B] bg-[#111827] hover:bg-[#182235] text-amber-400'
+                    : 'border-slate-200 bg-white hover:bg-[#F6F9FC] text-[#425466] hover:text-[#0A2540]'
                 }`}
               >
                 {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
@@ -1064,24 +1099,24 @@ function NexusControlPlane() {
              {/* Top Header Account Pill */}
              {user ? (
                <div
-                 className={`flex items-center gap-2 pl-2.5 pr-1.5 py-1 rounded-xl border transition-all ${
+                 className={`flex items-center gap-2 pl-2.5 pr-1.5 py-1 rounded-full border transition-all ${
                    isDark
-                     ? 'bg-[#0B1120]/85 border-[#1E293B] text-slate-100'
-                     : 'bg-white/95 border-emerald-200 text-slate-800 shadow-xs'
+                     ? 'bg-[#111827] border-[#1E293B] text-slate-100'
+                     : 'bg-white border-slate-200 text-[#0A2540]'
                  }`}
                >
-                 <span className="text-xs font-semibold max-w-[130px] truncate">
+                 <span className="text-xs font-semibold max-w-[120px] truncate">
                    {user.full_name || user.name || user.email}
                  </span>
                  <span
-                   className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-bold uppercase tracking-wider border ${
+                   className={`px-2 py-0.5 rounded-full text-[9px] font-mono font-bold uppercase tracking-wider border ${
                      user.role === 'supervisor'
                        ? isDark
-                         ? 'bg-gradient-to-r from-amber-500/20 to-violet-500/20 text-amber-300 border-amber-500/40'
-                         : 'bg-amber-50 text-amber-800 border-amber-300'
+                         ? 'bg-amber-500/20 text-amber-300 border-amber-500/35'
+                         : 'bg-amber-50 text-amber-800 border-amber-200'
                        : isDark
-                       ? 'bg-gradient-to-r from-emerald-500/20 to-cyan-500/20 text-accent-cyan border-accent-cyan/35'
-                       : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                       ? 'bg-[#635BFF]/20 text-indigo-300 border-[#635BFF]/35'
+                       : 'bg-[#533AFD]/10 text-[#533AFD] border-[#533AFD]/25'
                    }`}
                  >
                    {user.role === 'supervisor' ? 'SUPERVISOR' : 'ANALYST'}
@@ -1090,14 +1125,13 @@ function NexusControlPlane() {
                    type="button"
                    onClick={logout}
                    title="Sign Out"
-                   className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
+                   className={`flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-semibold transition-colors ${
                      isDark
                        ? 'hover:bg-white/10 text-slate-400 hover:text-white'
-                       : 'hover:bg-emerald-50 text-slate-600 hover:text-slate-900'
+                       : 'hover:bg-slate-100 text-[#425466] hover:text-[#0A2540]'
                    }`}
                  >
                    <LogOut className="w-3.5 h-3.5" />
-                   <span className="hidden xl:inline">Sign Out</span>
                  </button>
                </div>
              ) : (
@@ -1106,15 +1140,15 @@ function NexusControlPlane() {
                  onClick={() => openAuthModal()}
                  disabled={authLoading}
                  title="Sign In or launch a 1-Click Demo session"
-                 className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all disabled:opacity-60 ${
+                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-semibold transition-all disabled:opacity-60 stripe-ease ${
                    isDark
-                     ? 'bg-white/5 hover:bg-white/10 active:scale-95 border-white/15 text-slate-200 hover:text-white'
-                     : 'bg-white/95 hover:bg-emerald-50 active:scale-95 border-emerald-200 text-slate-700 hover:text-slate-900 shadow-xs'
+                     ? 'bg-[#635BFF] hover:bg-[#533AFD] border-[#635BFF] text-white'
+                     : 'bg-[#533AFD] hover:bg-[#432CE0] border-[#533AFD] text-white shadow-xs'
                  }`}
                >
-                 <LogIn className="w-3.5 h-3.5 text-accent-cyan" />
+                 <LogIn className="w-3.5 h-3.5" />
                  <span className="whitespace-nowrap">
-                   {authLoading ? 'Checking Session...' : 'Guest Mode · Sign In'}
+                   {authLoading ? 'Checking...' : 'Sign In'}
                  </span>
                </button>
              )}
@@ -1122,209 +1156,245 @@ function NexusControlPlane() {
         </header>
 
         {/* Chat / Observability Main Viewport */}
-        <div ref={scrollRef} className="relative z-10 flex-1 overflow-y-auto p-6 md:p-8 space-y-6 scroll-smooth scrollbar-hide">
+        <div ref={scrollRef} className="relative z-10 flex-1 overflow-y-auto px-6 py-5 space-y-5 scroll-smooth scrollbar-none">
           {messages.length === 0 && (
-            <motion.div 
-              initial={{ opacity: 0, scale: 0.98 }}
-              animate={{ opacity: 1, scale: 1 }}
-              transition={{ duration: 0.4 }}
-              className="max-w-5xl mx-auto py-6 md:py-8 space-y-8"
+            <motion.div
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.35, ease: [0.25, 1, 0.5, 1] }}
+              className="max-w-5xl mx-auto space-y-5"
             >
-              {/* AI CONTROL PLANE HEADER */}
-              <div className="space-y-3 text-left">
-                <div className="flex items-center gap-2">
-                  <span className={`px-2.5 py-1 rounded-full text-[10px] font-mono font-bold uppercase tracking-wider flex items-center gap-1.5 border ${
-                    isDark
-                      ? 'bg-accent-emerald/15 text-accent-emerald border-accent-emerald/30'
-                      : 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                  }`}>
-                    <span className="w-1.5 h-1.5 rounded-full bg-accent-emerald animate-pulse" />
-                    Production Observability & Control Plane
-                  </span>
-                  <span className={`text-xs font-mono ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                    Active Model: {telemetry.groq_model}
-                  </span>
+              {/* WORKSPACE HERO CONTEXT STRIP */}
+              <div
+                className={`p-4 sm:p-5 rounded-2xl border flex flex-col lg:flex-row lg:items-center justify-between gap-4 stripe-elevation ${
+                  isDark
+                    ? 'bg-[#111827] border-[#1E293B]'
+                    : 'bg-white border-slate-200/90'
+                }`}
+              >
+                <div className="flex items-start sm:items-center gap-3.5 min-w-0">
+                  <div className={`w-11 h-11 rounded-2xl bg-gradient-to-tr ${activeBrand.gradient} text-white font-black text-lg flex items-center justify-center flex-shrink-0 shadow-sm`}>
+                    {activeBrand.monogram}
+                  </div>
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className={`text-lg sm:text-xl font-extrabold tracking-tight ${isDark ? 'text-white' : 'text-[#0A2540]'}`}>
+                        {activeOrg?.name || 'Nexus Enterprise'}
+                      </h2>
+                      <span className={`px-2 py-0.5 rounded-md text-[10px] font-mono tabular-nums font-bold border ${activeBrand.pillClass}`}>
+                        {activeOrg?.org_id || 'org_nexus'}
+                      </span>
+                      <span
+                        className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold border ${
+                          isDark
+                            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                            : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        }`}
+                      >
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                        LIVE · {telemetry.groq_model}
+                      </span>
+                    </div>
+                    <p className={`text-xs leading-relaxed ${isDark ? 'text-slate-400' : 'text-[#425466]'}`}>
+                      Multi-tenant hybrid retrieval (ChromaDB + BM25 RRF), FlashRank cross-encoder reranking, CRAG grading &amp; FinOps resilience.
+                    </p>
+                  </div>
                 </div>
 
-                <h2 className={`text-2xl md:text-3xl font-black tracking-tight ${
-                  isDark ? 'text-white' : 'text-slate-950'
-                }`}>
-                  Nexus Enterprise AI Observability Engine
-                </h2>
-                <p className={`text-xs md:text-sm max-w-3xl leading-relaxed ${
-                  isDark ? 'text-slate-300' : 'text-slate-600'
-                }`}>
-                  Deterministic hybrid retrieval (ChromaDB + BM25Okapi RRF), cross-encoder reranking, CRAG self-correction, and human-in-the-loop governance for enterprise customer support.
-                </p>
+                {/* Quick Action Pills */}
+                <div className="flex flex-wrap items-center gap-2 flex-shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setShowArchitectureModal(true)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-semibold transition-all stripe-ease ${
+                      isDark
+                        ? 'bg-[#090D16] hover:bg-slate-800 border-[#1E293B] text-slate-200'
+                        : 'bg-[#F6F9FC] hover:bg-slate-100 border-slate-200 text-[#0A2540]'
+                    }`}
+                  >
+                    <Layers className="w-3.5 h-3.5 text-[#533AFD] dark:text-[#635BFF]" />
+                    <span>Inspect StateGraph</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowUploadModal(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#533AFD] hover:bg-[#432CE0] dark:bg-[#635BFF] dark:hover:bg-[#533AFD] text-white text-xs font-semibold transition-all shadow-xs stripe-ease"
+                  >
+                    <UploadCloud className={`w-3.5 h-3.5 ${uploading ? 'animate-bounce' : ''}`} />
+                    <span>Upload Docs</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const freshThread = "session_" + Math.random().toString(36).substring(2, 9);
+                      setThreadId(freshThread);
+                      setMessages([]);
+                      setRetrievedChunks([]);
+                      setIntent("");
+                      setLatestQuery("");
+                      setActiveStages(createInitialStages(freshThread));
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-semibold transition-all stripe-ease ${
+                      isDark
+                        ? 'bg-[#090D16] hover:bg-slate-800 border-[#1E293B] text-slate-300'
+                        : 'bg-white hover:bg-[#F6F9FC] border-slate-200 text-[#425466]'
+                    }`}
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>New Session</span>
+                  </button>
+                </div>
               </div>
 
-              {/* CRISP SYSTEM TELEMETRY & BENCHMARK RIBBON (3D Spotlight Tilt Cards) */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {/* STRIPE SYSTEM TELEMETRY & BENCHMARK BENTO RIBBON */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
                 {/* 1. RAGAS Benchmark Card */}
-                <SpotlightTiltCard
-                  theme={theme}
-                  spotlightColor={isDark ? 'rgba(16, 185, 129, 0.16)' : 'rgba(16, 185, 129, 0.12)'}
-                  borderGlowColor={isDark ? 'rgba(16, 185, 129, 0.7)' : 'rgba(5, 150, 105, 0.55)'}
-                  className={`p-4 rounded-2xl border backdrop-blur-md transition-colors ${
-                    isDark 
-                      ? 'bg-[#0F1629]/75 border-[#1E293B]' 
-                      : 'bg-gradient-to-br from-white/90 to-emerald-50/50 border-emerald-200/80 shadow-xs'
+                <div
+                  className={`p-4 rounded-2xl border transition-all stripe-elevation stripe-ease ${
+                    isDark ? 'bg-[#111827] border-[#1E293B]' : 'bg-white border-slate-200/90'
                   }`}
                 >
                   <div className="flex items-center justify-between mb-2">
-                    <span className={`text-[10px] font-mono uppercase font-bold tracking-wider ${
-                      isDark ? 'text-slate-400' : 'text-slate-600'
-                    }`}>
-                      RAGAS Composite Benchmark
+                    <span className={`text-[10px] font-mono uppercase font-bold tracking-wider ${isDark ? 'text-slate-400' : 'text-[#425466]'}`}>
+                      RAGAS Composite Score
                     </span>
                     <span className={`text-[9px] font-mono font-bold px-2 py-0.5 rounded-full border ${
-                      isDark 
-                        ? 'bg-accent-emerald/15 text-accent-emerald border-accent-emerald/30' 
-                        : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      isDark ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : 'bg-emerald-50 text-emerald-700 border-emerald-200'
                     }`}>
                       SOTA EVAL
                     </span>
                   </div>
-
                   <div className="flex items-baseline gap-2">
                     <AnimatedCounter
                       value={telemetry.composite_score || 0.9404}
                       decimals={3}
-                      className={`text-2xl font-black font-mono ${
-                        isDark ? 'text-white' : 'text-slate-950'
-                      }`}
+                      className={`text-2xl font-black font-mono tabular-nums ${isDark ? 'text-white' : 'text-[#0A2540]'}`}
                     />
-                    <span className="text-xs text-accent-emerald font-semibold">/ 1.000</span>
+                    <span className="text-xs font-mono font-semibold text-emerald-600 dark:text-emerald-400">/ 1.000</span>
                   </div>
-
-                  <div className={`mt-2 pt-2 border-t flex items-center justify-between text-[10px] font-mono ${
-                    isDark ? 'border-slate-800/80 text-slate-400' : 'border-emerald-100 text-slate-600'
+                  <div className={`mt-2.5 pt-2 border-t flex items-center justify-between text-[10px] font-mono tabular-nums ${
+                    isDark ? 'border-slate-800 text-slate-400' : 'border-slate-100 text-[#425466]'
                   }`}>
-                    <span>Faithfulness: <strong className={isDark ? "text-slate-200" : "text-slate-900"}>{(telemetry.faithfulness || 0.9583).toFixed(2)}</strong></span>
-                    <span>·</span>
-                    <span>Context Precision: <strong className={isDark ? "text-slate-200" : "text-slate-900"}>{(telemetry.context_precision || 0.9896).toFixed(2)}</strong></span>
+                    <span>Faithfulness <strong className={isDark ? 'text-slate-200' : 'text-[#0A2540]'}>{(telemetry.faithfulness || 0.9583).toFixed(2)}</strong></span>
+                    <span>Precision <strong className={isDark ? 'text-slate-200' : 'text-[#0A2540]'}>{(telemetry.context_precision || 0.9896).toFixed(2)}</strong></span>
                   </div>
-                </SpotlightTiltCard>
+                </div>
 
                 {/* 2. Hybrid Index Status Card */}
-                <SpotlightTiltCard
-                  theme={theme}
-                  spotlightColor={isDark ? 'rgba(6, 182, 212, 0.16)' : 'rgba(16, 185, 129, 0.12)'}
-                  borderGlowColor={isDark ? 'rgba(6, 182, 212, 0.7)' : 'rgba(5, 150, 105, 0.55)'}
-                  className={`p-4 rounded-2xl border backdrop-blur-md transition-colors ${
-                    isDark 
-                      ? 'bg-[#0F1629]/75 border-[#1E293B]' 
-                      : 'bg-gradient-to-br from-white/90 to-emerald-50/50 border-emerald-200/80 shadow-xs'
+                <div
+                  className={`p-4 rounded-2xl border transition-all stripe-elevation stripe-ease ${
+                    isDark ? 'bg-[#111827] border-[#1E293B]' : 'bg-white border-slate-200/90'
                   }`}
                 >
                   <div className="flex items-center justify-between mb-2">
-                    <span className={`text-[10px] font-mono uppercase font-bold tracking-wider ${
-                      isDark ? 'text-slate-400' : 'text-slate-600'
-                    }`}>
-                      Hybrid Index Architecture
+                    <span className={`text-[10px] font-mono uppercase font-bold tracking-wider ${isDark ? 'text-slate-400' : 'text-[#425466]'}`}>
+                      Hybrid Index Topology
                     </span>
                     <span className={`text-[9px] font-mono font-bold px-2 py-0.5 rounded-full border ${
-                      isDark 
-                        ? 'bg-accent-cyan/15 text-accent-cyan border-accent-cyan/30' 
-                        : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      isDark ? 'bg-[#635BFF]/15 text-indigo-300 border-[#635BFF]/30' : 'bg-[#533AFD]/10 text-[#533AFD] border-[#533AFD]/20'
                     }`}>
                       {telemetry.bm25_status || 'Active'}
                     </span>
                   </div>
-
-                  <div className="flex items-baseline gap-2">
-                    <span className={`text-base font-bold font-mono ${
-                      isDark ? 'text-white' : 'text-slate-950'
-                    }`}>
-                      ChromaDB + BM25 + FlashRank
-                    </span>
+                  <div className={`text-base font-bold font-mono tracking-tight ${isDark ? 'text-white' : 'text-[#0A2540]'}`}>
+                    ChromaDB + BM25 + FlashRank
                   </div>
-
-                  <div className={`mt-2 pt-2 border-t flex items-center justify-between text-[10px] font-mono ${
-                    isDark ? 'border-slate-800/80 text-slate-400' : 'border-emerald-100 text-slate-600'
+                  <div className={`mt-3 pt-2 border-t flex items-center justify-between text-[10px] font-mono tabular-nums ${
+                    isDark ? 'border-slate-800 text-slate-400' : 'border-slate-100 text-[#425466]'
                   }`}>
-                    <span>{telemetry.chroma_chunk_count || 86} Dense Chunks</span>
-                    <span>·</span>
+                    <span>{telemetry.chroma_chunk_count || 86} Chunks</span>
                     <span>RRF (k=60) Fusion</span>
                   </div>
-                </SpotlightTiltCard>
+                </div>
 
                 {/* 3. Structured Database Card */}
-                <SpotlightTiltCard
-                  theme={theme}
-                  spotlightColor={isDark ? 'rgba(99, 102, 241, 0.18)' : 'rgba(16, 185, 129, 0.12)'}
-                  borderGlowColor={isDark ? 'rgba(99, 102, 241, 0.7)' : 'rgba(5, 150, 105, 0.55)'}
-                  className={`p-4 rounded-2xl border backdrop-blur-md transition-colors ${
-                    isDark 
-                      ? 'bg-[#0F1629]/75 border-[#1E293B]' 
-                      : 'bg-gradient-to-br from-white/90 to-emerald-50/50 border-emerald-200/80 shadow-xs'
+                <div
+                  className={`p-4 rounded-2xl border transition-all stripe-elevation stripe-ease ${
+                    isDark ? 'bg-[#111827] border-[#1E293B]' : 'bg-white border-slate-200/90'
                   }`}
                 >
                   <div className="flex items-center justify-between mb-2">
-                    <span className={`text-[10px] font-mono uppercase font-bold tracking-wider ${
-                      isDark ? 'text-slate-400' : 'text-slate-600'
-                    }`}>
-                      Structured Knowledge DB
+                    <span className={`text-[10px] font-mono uppercase font-bold tracking-wider ${isDark ? 'text-slate-400' : 'text-[#425466]'}`}>
+                      Structured SQLite DB
                     </span>
                     <span className={`text-[9px] font-mono font-bold px-2 py-0.5 rounded-full border ${
-                      isDark 
-                        ? 'bg-primary/15 text-primary-light border-primary/30' 
-                        : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      isDark ? 'bg-slate-800 text-slate-300 border-slate-700' : 'bg-slate-100 text-[#425466] border-slate-200'
                     }`}>
-                      SQLite B-Tree
+                      Tenant Isolated
                     </span>
                   </div>
-
                   <div className="flex items-baseline gap-2">
                     <AnimatedCounter
                       value={telemetry.sqlite_row_count || 26872}
                       formatLocale
-                      className={`text-2xl font-black font-mono ${
-                        isDark ? 'text-white' : 'text-slate-950'
-                      }`}
+                      className={`text-2xl font-black font-mono tabular-nums ${isDark ? 'text-white' : 'text-[#0A2540]'}`}
                     />
-                    <span className={`text-xs ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>Records</span>
+                    <span className={`text-xs ${isDark ? 'text-slate-400' : 'text-[#425466]'}`}>Records</span>
                   </div>
-
-                  <div className={`mt-2 pt-2 border-t flex items-center justify-between text-[10px] font-mono ${
-                    isDark ? 'border-slate-800/80 text-slate-400' : 'border-emerald-100 text-slate-600'
+                  <div className={`mt-2.5 pt-2 border-t flex items-center justify-between text-[10px] font-mono tabular-nums ${
+                    isDark ? 'border-slate-800 text-slate-400' : 'border-slate-100 text-[#425466]'
                   }`}>
-                    <span>data/nexus_structured.db</span>
-                    <span>·</span>
-                    <span>0ms Index Scan</span>
+                    <span>nexus_structured.db</span>
+                    <span>B-Tree Lookup</span>
                   </div>
-                </SpotlightTiltCard>
+                </div>
               </div>
 
-              {/* HYBRID GROUNDED WORKSPACE PRESETS + PLATFORM GUARDRAILS */}
-              <div className="relative z-10 space-y-3 pt-2">
-                <div className="flex items-center justify-between px-1">
-                  <span className={`text-[10px] font-mono font-bold uppercase tracking-wider flex items-center gap-1.5 ${
-                    isDark ? 'text-slate-400' : 'text-slate-600'
+              {/* TATA NEU PILL FILTER TABS & INTERACTIVE BENTO PRESET GRID */}
+              <div className="relative z-10 space-y-3 pt-1">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-0.5">
+                  <span className={`text-xs font-bold tracking-tight flex items-center gap-2 ${
+                    isDark ? 'text-slate-100' : 'text-[#0A2540]'
                   }`}>
-                    <Terminal className="w-3.5 h-3.5 text-accent-emerald" />
-                    {activeOrg?.name || 'Nexus Enterprise'} Grounded Presets &amp; Guardrails
+                    <Terminal className="w-3.5 h-3.5 text-[#533AFD] dark:text-[#635BFF]" />
+                    {activeOrg?.name || 'Nexus Enterprise'} Workflows &amp; Guardrails
                   </span>
-                  <span className={`text-[10px] font-mono ${isDark ? 'text-slate-500' : 'text-slate-500'}`}>
-                    Click any card to execute deterministic branch
-                  </span>
+
+                  {/* Pill Filter Tabs */}
+                  <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none">
+                    {[
+                      { id: 'all', label: 'All Flows' },
+                      { id: 'tenant', label: 'Tenant Knowledge & SQL' },
+                      { id: 'guardrails', label: 'Security & HITL Guardrails' },
+                    ].map((tab) => {
+                      const active = presetFilter === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setPresetFilter(tab.id)}
+                          className={`flex-shrink-0 px-3 py-1 rounded-full text-[11px] font-semibold border transition-all stripe-ease ${
+                            active
+                              ? 'bg-[#533AFD] border-[#533AFD] dark:bg-[#635BFF] dark:border-[#635BFF] text-white shadow-xs'
+                              : isDark
+                              ? 'bg-[#111827] border-[#1E293B] text-slate-300 hover:text-white hover:border-slate-700'
+                              : 'bg-white border-slate-200 text-[#425466] hover:text-[#0A2540] hover:border-slate-300'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 {/* Onboarding Banner for Newly Registered Orgs with Zero Indexed Documents */}
-                {!presetsLoading && activeTenantPresetList.length === 0 && (
+                {!presetsLoading && activeTenantPresetList.length === 0 && presetFilter !== 'guardrails' && (
                   <div
-                    className={`p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-4 backdrop-blur-md ${
+                    className={`p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-4 stripe-elevation ${
                       isDark
-                        ? 'bg-emerald-950/25 border-accent-emerald/35 text-slate-100'
-                        : 'bg-emerald-50/90 border-emerald-300 text-slate-900 shadow-xs'
+                        ? 'bg-[#111827] border-[#635BFF]/40 text-slate-100'
+                        : 'bg-white border-[#533AFD]/30 text-[#0A2540]'
                     }`}
                   >
                     <div className="flex items-start gap-3">
                       <div
                         className={`w-9 h-9 rounded-xl border flex items-center justify-center flex-shrink-0 ${
                           isDark
-                            ? 'bg-accent-emerald/15 border-accent-emerald/35 text-accent-emerald'
-                            : 'bg-white border-emerald-200 text-emerald-700'
+                            ? 'bg-[#635BFF]/15 border-[#635BFF]/30 text-[#635BFF]'
+                            : 'bg-[#533AFD]/10 border-[#533AFD]/20 text-[#533AFD]'
                         }`}
                       >
                         <UploadCloud className="w-4 h-4" />
@@ -1333,8 +1403,8 @@ function NexusControlPlane() {
                         <div className="text-xs font-bold">
                           {activeOrg?.name || 'This workspace'} has no indexed documents yet
                         </div>
-                        <p className={`text-[11px] leading-relaxed ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
-                          Upload PDFs, Markdown policies, CSVs, or Excel workbooks via Upload Docs to index this workspace and automatically generate clickable domain presets.
+                        <p className={`text-[11px] leading-relaxed ${isDark ? 'text-slate-400' : 'text-[#425466]'}`}>
+                          Upload PDFs, Markdown policies, CSVs, or Excel workbooks via Upload Docs to index this workspace and generate clickable domain presets.
                         </p>
                       </div>
                     </div>
@@ -1342,7 +1412,7 @@ function NexusControlPlane() {
                     <button
                       type="button"
                       onClick={() => setShowUploadModal(true)}
-                      className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-accent-emerald to-indigo-600 hover:brightness-110 active:scale-[0.98] text-white font-bold text-xs flex-shrink-0 shadow-md shadow-emerald-500/20 transition-all"
+                      className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-full bg-[#533AFD] hover:bg-[#432CE0] dark:bg-[#635BFF] dark:hover:bg-[#533AFD] text-white font-bold text-xs flex-shrink-0 shadow-xs transition-all"
                     >
                       <UploadCloud className="w-3.5 h-3.5" />
                       <span>Upload Docs</span>
@@ -1351,34 +1421,30 @@ function NexusControlPlane() {
                 )}
 
                 <motion.div
-                  key={`${activeOrg?.org_id || 'org_nexus'}-${activeTenantPresetList.length}`}
+                  key={`${activeOrg?.org_id || 'org_nexus'}-${activeTenantPresetList.length}-${presetFilter}`}
                   variants={PRESET_GRID_VARIANTS}
                   initial="hidden"
                   animate="visible"
                   className="relative z-10 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 text-left"
                 >
-                  {combinedPresetCards.map((item, idx) => (
+                  {displayedPresetCards.map((item, idx) => (
                     <motion.div
                       key={item.id || `${item.code}_${idx}`}
                       variants={PRESET_CARD_VARIANTS}
                       className="h-full"
                     >
-                      <SpotlightTiltCard
-                        as="button"
-                        theme={theme}
-                        whileTap={{ scale: 0.985 }}
+                      <button
+                        type="button"
                         onClick={() => handlePresetClick(item.query)}
-                        className={`w-full h-full p-4 rounded-2xl border backdrop-blur-md flex flex-col justify-between gap-3 text-left transition-colors group ${
-                          isDark 
-                            ? `bg-[#0F1629]/75 border-[#1E293B] ${item.hoverBorderDark}` 
-                            : `bg-white/80 border-emerald-200/75 ${item.hoverBorderLight} shadow-xs`
+                        className={`w-full h-full p-4 rounded-2xl border flex flex-col justify-between gap-2.5 text-left transition-all duration-200 stripe-ease hover:-translate-y-0.5 active:scale-[0.99] stripe-elevation group ${
+                          isDark
+                            ? 'bg-[#111827] border-[#1E293B] hover:border-[#635BFF]/65'
+                            : 'bg-white border-slate-200/90 hover:border-[#533AFD]/50'
                         }`}
                       >
                         {/* Top metadata row */}
-                        <div className="flex items-center justify-between gap-2 mb-2.5">
-                          <span className={`text-[9px] font-mono font-bold ${
-                            isDark ? 'text-slate-500' : 'text-slate-500'
-                          }`}>
+                        <div className="flex items-center justify-between gap-2 w-full">
+                          <span className={`text-[10px] font-mono tabular-nums font-bold ${isDark ? 'text-slate-400' : 'text-[#425466]'}`}>
                             {item.code}
                           </span>
                           <span className={`text-[9px] font-mono font-bold px-2 py-0.5 rounded-full border uppercase tracking-wider ${
@@ -1388,30 +1454,30 @@ function NexusControlPlane() {
                           </span>
                         </div>
 
-                        {/* Title & prompt query */}
-                        <div className="space-y-1.5 flex-1">
+                        {/* Title & 2-line clamped prompt preview */}
+                        <div className="space-y-1 flex-1">
                           <div className={`text-xs font-bold transition-colors line-clamp-1 ${
-                            isDark ? 'text-slate-100 group-hover:text-white' : 'text-slate-800 group-hover:text-slate-950'
+                            isDark ? 'text-slate-100 group-hover:text-white' : 'text-[#0A2540] group-hover:text-[#533AFD]'
                           }`}>
                             {item.title}
                           </div>
-                          <p className={`text-[11px] leading-relaxed line-clamp-3 ${
-                            isDark ? 'text-slate-400 group-hover:text-slate-300' : 'text-slate-600 group-hover:text-slate-800'
+                          <p className={`text-[11px] leading-relaxed line-clamp-2 ${
+                            isDark ? 'text-slate-400 group-hover:text-slate-300' : 'text-[#425466]'
                           }`}>
                             "{item.query}"
                           </p>
                         </div>
 
                         {/* Footer trigger cue */}
-                        <div className={`mt-3 pt-2 border-t flex items-center justify-between text-[10px] font-mono transition-colors ${
-                          isDark 
-                            ? 'border-slate-800/80 text-slate-500 group-hover:text-accent-emerald' 
-                            : 'border-emerald-100 text-slate-500 group-hover:text-emerald-700'
+                        <div className={`pt-2 border-t flex items-center justify-between w-full text-[10px] font-mono transition-colors ${
+                          isDark
+                            ? 'border-slate-800 text-slate-400 group-hover:text-indigo-300'
+                            : 'border-slate-100 text-[#425466] group-hover:text-[#533AFD]'
                         }`}>
-                          <span className="truncate max-w-[130px]">{item.target}</span>
-                          <ChevronRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform flex-shrink-0" />
+                          <span className="truncate max-w-[140px]">{item.target}</span>
+                          <ChevronRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform duration-200 stripe-ease flex-shrink-0" />
                         </div>
-                      </SpotlightTiltCard>
+                      </button>
                     </motion.div>
                   ))}
                 </motion.div>
@@ -1432,23 +1498,21 @@ function NexusControlPlane() {
               >
                 <div className={`flex gap-3.5 max-w-[85%] ${m.role === 'user' ? 'flex-row-reverse' : 'flex-row'}`}>
                   {/* User / Bot Avatar */}
-                  <div className={`w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 shadow-md backdrop-blur-md ${
-                    m.role === 'user' 
-                      ? 'bg-gradient-to-tr from-accent-emerald to-indigo-600 border border-white/20' 
-                      : isDark ? 'bg-[#0F1629]/85 border border-[#1E293B]' : 'bg-white/90 border border-emerald-200/80 shadow-xs'
+                  <div className={`w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 border ${
+                    m.role === 'user'
+                      ? 'bg-gradient-to-tr from-[#533AFD] to-indigo-500 border-[#533AFD]/30 shadow-xs'
+                      : isDark ? 'bg-[#111827] border-[#1E293B]' : 'bg-white border-slate-200 stripe-elevation'
                   }`}>
-                    {m.role === 'user' ? <User className="w-5 h-5 text-white" /> : <Bot className="w-5 h-5 text-accent-emerald" />}
+                    {m.role === 'user' ? <User className="w-4 h-4 text-white" /> : <Bot className="w-4 h-4 text-[#533AFD] dark:text-[#635BFF]" />}
                   </div>
 
                   <div className={`space-y-2 ${m.role === 'user' ? 'items-end' : 'items-start'}`}>
-                    <div className={`relative p-4 md:p-5 rounded-2xl shadow-sm leading-relaxed text-sm backdrop-blur-md ${
-                      m.role === 'user' 
-                        ? isDark
-                          ? 'bg-gradient-to-br from-indigo-600 to-emerald-700 text-white rounded-tr-none border border-white/10'
-                          : 'bg-gradient-to-br from-emerald-600 to-teal-700 text-white rounded-tr-none shadow-emerald-900/10'
-                        : isDark 
-                        ? 'bg-[#0F1629]/80 border border-[#1E293B] text-slate-100 rounded-tl-none' 
-                        : 'bg-white/85 border border-emerald-200/80 text-slate-800 rounded-tl-none shadow-xs'
+                    <div className={`relative p-4 md:p-5 rounded-2xl leading-relaxed text-sm border stripe-elevation ${
+                      m.role === 'user'
+                        ? 'bg-[#533AFD] dark:bg-[#635BFF] border-[#533AFD] dark:border-[#635BFF] text-white rounded-tr-sm'
+                        : isDark
+                        ? 'bg-[#111827] border-[#1E293B] text-slate-100 rounded-tl-sm'
+                        : 'bg-white border-slate-200/90 text-[#0A2540] rounded-tl-sm'
                     }`}>
                       <div className="whitespace-pre-wrap">{m.content}</div>
 
@@ -1470,16 +1534,47 @@ function NexusControlPlane() {
 
                       {/* Bot Message Metadata Bar */}
                       {m.role === 'bot' && (
-                        <div className={`mt-3 pt-2 border-t flex flex-wrap items-center gap-4 text-[9px] font-bold uppercase tracking-widest ${
+                        <div className={`mt-3 pt-2 border-t flex flex-wrap items-center justify-between gap-3 text-[9px] font-bold uppercase tracking-widest ${
                           isDark ? 'border-slate-800 text-slate-400' : 'border-emerald-100 text-slate-500'
                         }`}>
-                          <span className="flex items-center gap-1">
-                            <CheckCircle className="w-3 h-3 text-accent-emerald" /> 
-                            {m.intent ? m.intent : 'Deterministic Verified'}
-                          </span>
-                          <span className="flex items-center gap-1 font-mono">
-                            <Activity className="w-3 h-3 text-primary-light" /> Langfuse Traced
-                          </span>
+                          <div className="flex flex-wrap items-center gap-4">
+                            <span className="flex items-center gap-1">
+                              <CheckCircle className="w-3 h-3 text-accent-emerald" /> 
+                              {m.intent ? m.intent : 'Deterministic Verified'}
+                            </span>
+                            <span className="flex items-center gap-1 font-mono">
+                              <Activity className="w-3 h-3 text-primary-light" /> Langfuse Traced
+                            </span>
+                          </div>
+
+                          {typeof window !== 'undefined' && 'speechSynthesis' in window && m.content && (
+                            <button
+                              type="button"
+                              onClick={() => handleToggleSpeak(m)}
+                              title={speakingMsgId === m.id ? 'Stop voice readout' : 'Read response aloud'}
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[10px] font-mono font-bold transition-colors ${
+                                speakingMsgId === m.id
+                                  ? isDark
+                                    ? 'bg-rose-500/15 border-rose-500/35 text-rose-300 hover:bg-rose-500/25'
+                                    : 'bg-rose-50 border-rose-300 text-rose-700 hover:bg-rose-100'
+                                  : isDark
+                                  ? 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10 hover:text-accent-emerald'
+                                  : 'bg-emerald-50/70 border-emerald-200 text-slate-700 hover:bg-emerald-100 hover:text-emerald-800'
+                              }`}
+                            >
+                              {speakingMsgId === m.id ? (
+                                <>
+                                  <Square className="w-2.5 h-2.5 fill-current" />
+                                  <span>Stop</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Volume2 className="w-3 h-3 text-accent-emerald" />
+                                  <span>Listen</span>
+                                </>
+                              )}
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>
@@ -1560,114 +1655,132 @@ function NexusControlPlane() {
           </AnimatePresence>
         </div>
 
-        {/* Bottom Input Area & Quick-Prompt Bar */}
-        <footer className={`p-6 md:p-7 border-t backdrop-blur-md transition-colors ${
-          isDark ? 'bg-[#090D18]/85 border-[#1E293B]' : 'bg-white/85 border-emerald-200/75 shadow-sm'
-        }`}>
-          {/* Scrollable Quick-Prompt Bar when conversation is active */}
-          {messages.length > 0 && (
-            <div className="max-w-5xl mx-auto mb-3">
-              <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-thin">
-                <div className={`flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider flex-shrink-0 mr-1 ${
-                  isDark ? 'text-slate-400' : 'text-slate-600'
-                }`}>
-                  <Sparkles className="w-3 h-3 text-accent-emerald" />
-                  <span>Showcase Presets:</span>
+        {/* Floating Stripe Command Composer */}
+        <footer className="relative z-20 px-6 pb-5 pt-2">
+          <div
+            className={`max-w-5xl mx-auto rounded-2xl border p-3 backdrop-blur-md transition-colors stripe-ease ${
+              isDark
+                ? 'bg-[#111827]/95 border-[#1E293B] shadow-[0_14px_34px_-6px_rgba(0,0,0,0.55)]'
+                : 'bg-white/95 border-slate-200/90 shadow-[0_12px_32px_-8px_rgba(10,37,64,0.12),0_4px_12px_-2px_rgba(10,37,64,0.06)]'
+            }`}
+          >
+            {/* Scrollable Quick-Prompt Bar when conversation is active */}
+            {messages.length > 0 && (
+              <div className="mb-2.5">
+                <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
+                  <div className={`flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider flex-shrink-0 mr-1 ${
+                    isDark ? 'text-slate-400' : 'text-[#425466]'
+                  }`}>
+                    <Sparkles className="w-3 h-3 text-[#533AFD] dark:text-[#635BFF]" />
+                    <span>Presets:</span>
+                  </div>
+                  {[
+                    ...combinedPresetCards,
+                    ...customPrompts.filter(
+                      (cp) => !combinedPresetCards.some((p) => p.query === cp.query)
+                    ),
+                  ].map((item, idx) => (
+                    <motion.button
+                      key={item.id || idx}
+                      type="button"
+                      whileHover={{ scale: 1.02 }}
+                      whileTap={{ scale: 0.98 }}
+                      onClick={() => handlePresetClick(item.query)}
+                      className={`flex-shrink-0 flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-medium transition-all ${
+                        item.isCustom
+                          ? isDark ? 'bg-[#635BFF]/15 border-[#635BFF]/35 text-slate-200' : 'bg-[#533AFD]/10 border-[#533AFD]/25 text-[#0A2540]'
+                          : isDark ? 'bg-[#090D16] border-[#1E293B] text-slate-300 hover:text-white' : 'bg-[#F6F9FC] border-slate-200 text-[#0A2540] hover:border-[#533AFD]/40'
+                      }`}
+                      title={item.query}
+                    >
+                      {item.icon}
+                      <span className={`text-[9px] font-mono px-1 rounded font-bold uppercase ${
+                        isDark
+                          ? (item.badgeStyleDark || 'bg-white/10 text-slate-300')
+                          : (item.badgeStyleLight || 'bg-slate-100 text-[#0A2540]')
+                      }`}>
+                        {item.badge}
+                      </span>
+                      <span className="font-semibold text-[11px] whitespace-nowrap">
+                        {item.title || item.label}:
+                      </span>
+                      <span className={`truncate max-w-[160px] font-normal ${
+                        isDark ? 'text-slate-400' : 'text-[#425466]'
+                      }`}>
+                        {item.query}
+                      </span>
+                    </motion.button>
+                  ))}
                 </div>
-                {[
-                  ...combinedPresetCards,
-                  ...customPrompts.filter(
-                    (cp) => !combinedPresetCards.some((p) => p.query === cp.query)
-                  ),
-                ].map((item, idx) => (
-                  <motion.button
-                    key={item.id || idx}
-                    type="button"
-                    whileHover={{ scale: 1.02 }}
-                    whileTap={{ scale: 0.98 }}
-                    onClick={() => handlePresetClick(item.query)}
-                    className={`flex-shrink-0 flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-xs font-medium transition-all ${
-                      item.isCustom
-                        ? isDark ? 'bg-accent-emerald/10 border-accent-emerald/30 text-slate-200' : 'bg-emerald-50 border-emerald-300 text-emerald-800'
-                        : isDark ? 'bg-[#0F1629]/85 border-[#1E293B] text-slate-300 hover:text-white' : 'bg-white/90 border-emerald-200/80 text-slate-700 hover:text-slate-900 shadow-xs'
-                    }`}
-                    title={item.query}
-                  >
-                    {item.icon}
-                    <span className={`text-[9px] font-mono px-1 py-0.2 rounded font-bold uppercase ${
-                      isDark 
-                        ? (item.badgeStyleDark || 'bg-white/10 text-slate-300') 
-                        : (item.badgeStyleLight || 'bg-emerald-50 text-emerald-800')
-                    }`}>
-                      {item.badge}
-                    </span>
-                    <span className="font-semibold text-[11px] whitespace-nowrap">
-                      {item.title || item.label}:
-                    </span>
-                    <span className={`truncate max-w-[180px] font-normal ${
-                      isDark ? 'text-slate-400' : 'text-slate-500'
-                    }`}>
-                      {item.query}
-                    </span>
-                  </motion.button>
-                ))}
               </div>
-            </div>
-          )}
+            )}
 
-          {/* Inline Live Pipeline Strip */}
-          <LivePipelineStrip
-            activeStages={activeStages}
-            intent={intent}
-            loading={loading}
-            retrievedChunks={retrievedChunks}
-            theme={theme}
-            onOpenArchitecture={() => setShowArchitectureModal(true)}
-          />
+            {/* Inline Live Pipeline Strip */}
+            <LivePipelineStrip
+              activeStages={activeStages}
+              intent={intent}
+              loading={loading}
+              retrievedChunks={retrievedChunks}
+              theme={theme}
+              onOpenArchitecture={() => setShowArchitectureModal(true)}
+            />
 
-          {/* Query Input Box */}
-          <form onSubmit={handleSubmit} className="max-w-5xl mx-auto relative group">
-            <div className="relative flex items-center">
-              <input 
-                type="text" 
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Query knowledge base, look up orders (#7721), or test security guardrails..."
-                className={`w-full rounded-2xl py-4 pl-6 pr-28 text-sm font-medium border backdrop-blur-md transition-all focus:outline-none focus:ring-2 ${
-                  isDark 
-                    ? 'bg-[#0F1629]/85 border-[#1E293B] text-slate-100 placeholder:text-slate-500 focus:border-accent-emerald/60 focus:ring-accent-emerald/20' 
-                    : 'bg-white/90 border-emerald-200/80 text-slate-900 placeholder:text-slate-400 focus:border-emerald-500/60 focus:ring-emerald-500/20 shadow-xs'
-                }`}
-              />
-              <div className="absolute right-3 flex items-center gap-2">
-                 <div className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[10px] font-mono ${
-                   isDark ? 'bg-white/5 border-white/5 text-slate-400' : 'bg-emerald-50/70 border-emerald-200 text-emerald-800'
-                 }`}>
-                    <span className="w-1.5 h-1.5 bg-accent-emerald rounded-full animate-pulse" /> SSE Ready
-                 </div>
-                 <motion.button 
-                    whileHover={{ scale: 1.05 }}
-                    whileTap={{ scale: 0.95 }}
-                    type="submit" 
+            {/* Query Input Box */}
+            <form onSubmit={handleSubmit} className="relative group">
+              <div className="relative flex items-center">
+                <input
+                  type="text"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Query knowledge base, look up orders (#7721), or use voice..."
+                  className={`w-full rounded-xl py-3.5 pl-4 pr-40 sm:pr-52 text-sm font-medium border transition-all focus:outline-none focus:ring-2 stripe-ease ${
+                    isDark
+                      ? 'bg-[#090D16] border-[#1E293B] text-slate-100 placeholder:text-slate-500 focus:border-[#635BFF] focus:ring-[#635BFF]/20'
+                      : 'bg-[#F6F9FC] border-slate-200 text-[#0A2540] placeholder:text-slate-400 focus:bg-white focus:border-[#533AFD] focus:ring-[#533AFD]/20'
+                  }`}
+                />
+                <div className="absolute right-2 flex items-center gap-2">
+                  <div className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[10px] font-mono ${
+                    isDark ? 'bg-[#111827] border-[#1E293B] text-slate-400' : 'bg-white border-slate-200 text-[#425466]'
+                  }`}>
+                    <span className="w-1.5 h-1.5 bg-[#059669] rounded-full animate-pulse" /> SSE Ready
+                  </div>
+                  <VoiceInputButton
+                    query={query}
+                    onTranscript={setQuery}
+                    disabled={loading}
+                    theme={theme}
+                  />
+                  <motion.button
+                    whileHover={{ scale: 1.04 }}
+                    whileTap={{ scale: 0.96 }}
+                    type="submit"
                     disabled={loading || !query.trim()}
-                    className="w-10 h-10 bg-gradient-to-tr from-accent-emerald to-indigo-600 hover:brightness-110 rounded-xl flex items-center justify-center transition-all disabled:opacity-30 disabled:grayscale shadow-md shadow-emerald-500/20"
+                    aria-label="Send query"
+                    className="w-10 h-10 bg-[#533AFD] hover:bg-[#432CE0] dark:bg-[#635BFF] dark:hover:bg-[#533AFD] rounded-xl flex items-center justify-center transition-all disabled:opacity-35 shadow-sm"
                   >
                     <Send className="w-4 h-4 text-white" />
                   </motion.button>
+                </div>
               </div>
-            </div>
-          </form>
+            </form>
 
-          {/* Sub-footer compliance chips */}
-          <div className="mt-4 flex flex-wrap justify-center gap-6 text-[9px] font-bold uppercase tracking-widest">
-            <div className={`flex items-center gap-1.5 ${isDark ? 'text-slate-500' : 'text-slate-600'}`}>
-               <Layers className="w-3 h-3 text-primary-light" /> LangGraph v2.0 State Machine
-            </div>
-            <div className={`flex items-center gap-1.5 ${isDark ? 'text-slate-500' : 'text-slate-600'}`}>
-               <Activity className="w-3 h-3 text-accent-cyan" /> Langfuse Observability Traced
-            </div>
-            <div className={`flex items-center gap-1.5 ${isDark ? 'text-slate-500' : 'text-slate-600'}`}>
-               <Shield className="w-3 h-3 text-accent-emerald" /> Enterprise PII Scrubber & Guardrails
+            {/* Sub-footer compliance chips */}
+            <div className="mt-2.5 flex flex-wrap justify-between items-center gap-3 px-1 text-[9px] font-bold uppercase tracking-widest">
+              <div className="flex flex-wrap items-center gap-4">
+                <span className={`flex items-center gap-1.5 ${isDark ? 'text-slate-500' : 'text-[#425466]'}`}>
+                  <Layers className="w-3 h-3 text-[#533AFD] dark:text-[#635BFF]" /> LangGraph v2.0
+                </span>
+                <span className={`flex items-center gap-1.5 ${isDark ? 'text-slate-500' : 'text-[#425466]'}`}>
+                  <Activity className="w-3 h-3 text-[#059669]" /> Langfuse Traced
+                </span>
+                <span className={`flex items-center gap-1.5 ${isDark ? 'text-slate-500' : 'text-[#425466]'}`}>
+                  <Shield className="w-3 h-3 text-[#059669]" /> Multi-Tenant Guardrails
+                </span>
+              </div>
+              <span className={`font-mono ${isDark ? 'text-slate-500' : 'text-[#425466]'}`}>
+                {activeOrg?.slug || 'nexus'}
+              </span>
             </div>
           </div>
         </footer>

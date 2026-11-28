@@ -652,3 +652,104 @@ async def test_eval_offline_runner_and_eval_summary_endpoint(tmp_path: Path):
             assert body["total_cases"] == 18
             assert body["overall"]["context_recall_at_4"] >= 0.90
             assert body["overall"]["zero_cross_tenant_leakage_rate"] == 1.0
+
+
+@pytest.mark.asyncio
+async def test_voice_transcribe_endpoint_validation_tenant_isolation_and_groq_mock(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """
+    Verifies POST /api/voice/transcribe:
+    - Validates allowed audio extensions (.webm, .wav, .mp3, .m4a, .ogg) -> HTTP 400 otherwise.
+    - Rejects empty audio (HTTP 400) and files > 10 MB (HTTP 413).
+    - Returns HTTP 503 cleanly when GROQ_API_KEY is missing or upstream Groq Whisper fails.
+    - Forwards multipart audio to Groq Whisper-large-v3-turbo with org_id tenant isolation.
+    """
+    transport = ASGITransport(app=server)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        # 1. Unsupported extension -> HTTP 400
+        bad_ext = await client.post(
+            "/api/voice/transcribe",
+            files={"file": ("payload.txt", io.BytesIO(b"not audio"), "text/plain")},
+            headers={"X-Org-Slug": "amazon"},
+        )
+        assert bad_ext.status_code == 400
+        assert "Unsupported audio format" in bad_ext.json()["detail"]
+
+        # 2. Empty audio -> HTTP 400
+        empty_resp = await client.post(
+            "/api/voice/transcribe",
+            files={"file": ("empty.webm", io.BytesIO(b""), "audio/webm")},
+            headers={"X-Org-Slug": "amazon"},
+        )
+        assert empty_resp.status_code == 400
+
+        # 3. Exceeds 10 MB -> HTTP 413
+        oversized = await client.post(
+            "/api/voice/transcribe",
+            files={
+                "file": (
+                    "huge.wav",
+                    io.BytesIO(b"0" * (10 * 1024 * 1024 + 1)),
+                    "audio/wav",
+                )
+            },
+            headers={"X-Org-Slug": "amazon"},
+        )
+        assert oversized.status_code == 413
+
+        # 4. Missing GROQ_API_KEY -> HTTP 503
+        monkeypatch.setenv("GROQ_API_KEY", "")
+        monkeypatch.setattr(settings, "GROQ_API_KEY", "")
+        no_key_resp = await client.post(
+            "/api/voice/transcribe",
+            files={"file": ("query.webm", io.BytesIO(b"RIFFaudio"), "audio/webm")},
+            headers={"X-Org-Slug": "amazon"},
+        )
+        assert no_key_resp.status_code == 503
+
+        # 5. Upstream Groq Whisper success + tenant context (org_amazon)
+        monkeypatch.setenv("GROQ_API_KEY", "gsk_test_voice_key")
+        monkeypatch.setattr(settings, "GROQ_API_KEY", "gsk_test_voice_key")
+
+        mock_groq_response = MagicMock()
+        mock_groq_response.status_code = 200
+        mock_groq_response.json.return_value = {"text": "Check the live status of order 7721"}
+
+        mock_http_client = MagicMock()
+        mock_http_client.post = AsyncMock(return_value=mock_groq_response)
+        mock_client_cm = MagicMock()
+        mock_client_cm.__aenter__ = AsyncMock(return_value=mock_http_client)
+        mock_client_cm.__aexit__ = AsyncMock(return_value=False)
+
+        with patch("server.httpx.AsyncClient", return_value=mock_client_cm):
+            ok_resp = await client.post(
+                "/api/voice/transcribe",
+                files={"file": ("voice_query.webm", io.BytesIO(b"WEBM_BYTES"), "audio/webm")},
+                headers={"X-Org-Slug": "amazon"},
+            )
+            assert ok_resp.status_code == 200
+            body = ok_resp.json()
+            assert body == {
+                "text": "Check the live status of order 7721",
+                "provider": "groq-whisper",
+                "org_id": "org_amazon",
+            }
+            mock_http_client.post.assert_awaited_once()
+            call_args, call_kwargs = mock_http_client.post.call_args
+            assert call_args[0] == "https://api.groq.com/openai/v1/audio/transcriptions"
+            assert call_kwargs["data"] == {"model": "whisper-large-v3-turbo"}
+            assert call_kwargs["headers"]["Authorization"] == "Bearer gsk_test_voice_key"
+
+        # 6. Upstream Groq error -> HTTP 503
+        mock_err_response = MagicMock()
+        mock_err_response.status_code = 502
+        mock_http_client.post = AsyncMock(return_value=mock_err_response)
+
+        with patch("server.httpx.AsyncClient", return_value=mock_client_cm):
+            err_resp = await client.post(
+                "/api/voice/transcribe",
+                files={"file": ("voice_query.mp3", io.BytesIO(b"MP3_BYTES"), "audio/mpeg")},
+                headers={"X-Org-Slug": "flipkart"},
+            )
+            assert err_resp.status_code == 503

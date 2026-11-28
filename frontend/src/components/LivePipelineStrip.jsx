@@ -167,12 +167,12 @@ export default function LivePipelineStrip({
     'flex-shrink-0 flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[10px] font-mono font-semibold transition-all duration-200';
 
   return (
-    <div className="max-w-5xl mx-auto mb-2.5">
+    <div className="mb-2.5">
       <div
-        className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border backdrop-blur-md transition-colors ${
+        className={`flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl border transition-colors stripe-ease ${
           isDark
-            ? 'bg-[#0F1629]/90 border-[#1E293B] text-slate-200 shadow-sm'
-            : 'bg-white/95 border-emerald-200/85 text-slate-800 shadow-xs'
+            ? 'bg-[#0B1120]/90 border-[#1E293B] text-slate-200'
+            : 'bg-[#F6F9FC]/90 border-slate-200/90 text-[#0A2540]'
         }`}
       >
         {/* Scrollable Pipeline Node Strip */}
@@ -513,10 +513,10 @@ export default function LivePipelineStrip({
           type="button"
           onClick={onOpenArchitecture}
           title="Open Live Interactive LangGraph Node Visualizer"
-          className={`flex-shrink-0 flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition-all active:scale-95 ${
+          className={`flex-shrink-0 flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-all active:scale-95 stripe-ease ${
             isDark
-              ? 'bg-accent-emerald/15 hover:bg-accent-emerald/25 border-accent-emerald/40 text-emerald-300 hover:text-white'
-              : 'bg-emerald-50 hover:bg-emerald-100 border-emerald-300 text-emerald-800 hover:text-emerald-950 shadow-2xs'
+              ? 'bg-[#635BFF]/15 hover:bg-[#635BFF]/25 border-[#635BFF]/40 text-indigo-200 hover:text-white'
+              : 'bg-[#533AFD]/10 hover:bg-[#533AFD]/15 border-[#533AFD]/25 text-[#533AFD] hover:text-[#432CE0]'
           }`}
         >
           {(loading || hitl.isPaused) && (

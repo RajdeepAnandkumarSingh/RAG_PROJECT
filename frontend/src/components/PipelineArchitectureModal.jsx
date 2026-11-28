@@ -1083,29 +1083,29 @@ export default function PipelineArchitectureModal({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.95, y: 12 }}
             transition={{ type: 'spring', stiffness: 340, damping: 28, mass: 0.8 }}
-            className={`relative w-full max-w-6xl h-[88vh] flex flex-col rounded-2xl border shadow-2xl overflow-hidden backdrop-blur-md ${
+            className={`relative w-full max-w-6xl h-[88vh] flex flex-col rounded-2xl border overflow-hidden stripe-elevation ${
               isDark
-                ? 'bg-[#0B1120]/95 border-[#1E293B] text-slate-100'
-                : 'bg-white/95 border-emerald-200/85 text-slate-900'
+                ? 'bg-[#111827] border-[#1E293B] text-slate-100'
+                : 'bg-white border-slate-200 text-[#0A2540]'
             }`}
           >
             {/* Modal Header */}
             <div
               className={`px-5 py-4 border-b flex items-center justify-between gap-4 ${
                 isDark
-                  ? 'border-[#1E293B] bg-[#0F1629]/85'
-                  : 'border-emerald-100 bg-emerald-50/50'
+                  ? 'border-[#1E293B] bg-[#0B1120]'
+                  : 'border-slate-200 bg-[#F6F9FC]'
               }`}
             >
               <div className="flex items-center gap-3 min-w-0">
                 <div
                   className={`w-10 h-10 rounded-xl border flex items-center justify-center flex-shrink-0 ${
                     isDark
-                      ? 'bg-accent-emerald/15 border-accent-emerald/30'
-                      : 'bg-emerald-100/80 border-emerald-200'
+                      ? 'bg-[#635BFF]/15 border-[#635BFF]/30 text-[#635BFF]'
+                      : 'bg-[#533AFD]/10 border-[#533AFD]/20 text-[#533AFD]'
                   }`}
                 >
-                  <GitBranch className="w-5 h-5 text-accent-emerald" />
+                  <GitBranch className="w-5 h-5" />
                 </div>
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
@@ -1115,8 +1115,8 @@ export default function PipelineArchitectureModal({
                     <span
                       className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold border uppercase ${
                         isDark
-                          ? 'bg-accent-emerald/15 text-accent-emerald border-accent-emerald/30'
-                          : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          ? 'bg-[#635BFF]/15 text-indigo-300 border-[#635BFF]/30'
+                          : 'bg-[#533AFD]/10 text-[#533AFD] border-[#533AFD]/20'
                       }`}
                     >
                       @xyflow/react
@@ -1161,7 +1161,7 @@ export default function PipelineArchitectureModal({
                 className={`p-2 rounded-xl border transition-colors flex-shrink-0 ${
                   isDark
                     ? 'border-white/10 hover:bg-white/10 text-slate-400 hover:text-white'
-                    : 'border-emerald-200/80 hover:bg-emerald-50 text-slate-600 hover:text-slate-900'
+                    : 'border-slate-200 hover:bg-slate-100 text-[#425466] hover:text-[#0A2540]'
                 }`}
                 title="Close (Esc)"
               >
@@ -1173,8 +1173,8 @@ export default function PipelineArchitectureModal({
             <div
               className={`px-5 py-2.5 border-b flex items-center justify-between gap-3 overflow-x-auto scrollbar-none ${
                 isDark
-                  ? 'border-[#1E293B] bg-[#070A14]/90'
-                  : 'border-emerald-100 bg-emerald-50/30'
+                  ? 'border-[#1E293B] bg-[#090D16]'
+                  : 'border-slate-200 bg-white'
               }`}
             >
               <div className="flex items-center gap-1.5">
@@ -1183,14 +1183,14 @@ export default function PipelineArchitectureModal({
                     key={btn.id}
                     type="button"
                     onClick={() => setBranchFilter(btn.id)}
-                    className={`flex-shrink-0 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-all ${
+                    className={`flex-shrink-0 px-2.5 py-1 rounded-full border text-[11px] font-semibold transition-all stripe-ease ${
                       branchFilter === btn.id
                         ? isDark
-                          ? 'bg-accent-emerald/20 border-accent-emerald/50 text-white'
-                          : 'bg-white border-emerald-500 text-emerald-800 shadow-2xs'
+                          ? 'bg-[#635BFF] border-[#635BFF] text-white'
+                          : 'bg-[#533AFD] border-[#533AFD] text-white shadow-2xs'
                         : isDark
-                        ? 'bg-[#0F1629] border-[#1E293B] text-slate-400 hover:text-slate-200'
-                        : 'bg-white/80 border-emerald-200/70 text-slate-600 hover:text-slate-900'
+                        ? 'bg-[#111827] border-[#1E293B] text-slate-400 hover:text-slate-200'
+                        : 'bg-[#F6F9FC] border-slate-200 text-[#425466] hover:text-[#0A2540]'
                     }`}
                   >
                     {btn.label}
@@ -1198,7 +1198,7 @@ export default function PipelineArchitectureModal({
                 ))}
               </div>
 
-              <span className={`text-[10px] font-mono flex-shrink-0 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+              <span className={`text-[10px] font-mono flex-shrink-0 ${isDark ? 'text-slate-400' : 'text-[#425466]'}`}>
                 Click any node to inspect
               </span>
             </div>
@@ -1207,7 +1207,7 @@ export default function PipelineArchitectureModal({
             <div className="flex-1 flex min-h-0 relative">
               <div
                 className={`flex-1 h-full min-h-[420px] relative ${
-                  isDark ? 'bg-[#070A14]' : 'bg-[#F8FCFA]'
+                  isDark ? 'bg-[#090D16]' : 'bg-[#F6F9FC]'
                 }`}
               >
                 <ReactFlow
@@ -1340,8 +1340,8 @@ export default function PipelineArchitectureModal({
             <div
               className={`px-5 py-3 border-t flex items-center justify-between text-xs ${
                 isDark
-                  ? 'border-[#1E293B] bg-[#0F1629]/85 text-slate-400'
-                  : 'border-emerald-100 bg-emerald-50/45 text-slate-600'
+                  ? 'border-[#1E293B] bg-[#0B1120] text-slate-400'
+                  : 'border-slate-200 bg-[#F6F9FC] text-[#425466]'
               }`}
             >
               <span className="font-mono text-[11px] truncate">
@@ -1350,11 +1350,7 @@ export default function PipelineArchitectureModal({
               <button
                 type="button"
                 onClick={onClose}
-                className={`px-4 py-1.5 rounded-xl border font-semibold transition-all ${
-                  isDark
-                    ? 'bg-white/10 hover:bg-white/15 text-white border-white/10'
-                    : 'bg-white hover:bg-emerald-50 text-slate-800 border-emerald-200 shadow-xs'
-                }`}
+                className="px-4 py-1.5 rounded-xl bg-[#533AFD] hover:bg-[#432CE0] dark:bg-[#635BFF] dark:hover:bg-[#533AFD] text-white font-semibold transition-all shadow-xs"
               >
                 Done
               </button>

@@ -3,6 +3,7 @@ import json
 import time
 import uuid
 import asyncio
+import httpx
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import List, Optional, Dict, Any, AsyncGenerator
@@ -51,6 +52,7 @@ from utils.auth import (
     create_user,
     get_current_user,
     get_escalated_thread_org_id,
+    get_client_ip,
     get_ingest_job,
     get_optional_user,
     get_org_presets,
@@ -62,6 +64,7 @@ from utils.auth import (
     rate_limit_org_register,
     rate_limit_refresh,
     rate_limit_signup,
+    rate_limiter,
     record_escalated_thread,
     record_user_thread,
     register_organization,
@@ -292,6 +295,12 @@ class IngestJobStatusResponse(BaseModel):
     error: Optional[str] = None
     created_at: Optional[str] = None
     updated_at: Optional[str] = None
+
+
+class VoiceTranscribeResponse(BaseModel):
+    text: str
+    provider: str = "groq-whisper"
+    org_id: str
 
 class TelemetryResponse(BaseModel):
     composite_score: float = Field(default=0.9404, description="RAGAS composite benchmark score")
@@ -1296,6 +1305,112 @@ def _load_eval_summary_sync() -> Dict[str, Any]:
 async def get_eval_summary():
     """Returns the latest Golden-Set evaluation report or baseline metrics."""
     return await asyncio.to_thread(_load_eval_summary_sync)
+
+
+MAX_VOICE_SIZE_BYTES = 10 * 1024 * 1024
+ALLOWED_VOICE_EXTENSIONS = {".webm", ".wav", ".mp3", ".m4a", ".ogg"}
+VOICE_RATE_LIMIT_MAX = 20
+VOICE_RATE_LIMIT_WINDOW_S = 60
+GROQ_TRANSCRIPTION_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
+
+
+@server.post("/api/voice/transcribe", response_model=VoiceTranscribeResponse)
+async def voice_transcribe(
+    request: Request,
+    file: UploadFile = File(...),
+    tenant: Dict[str, str] = Depends(get_tenant_context),
+):
+    """
+    Groq Whisper fallback speech-to-text endpoint:
+    - Enforces tenant context resolution and per-tenant sliding-window rate limiting.
+    - Accepts audio files up to 10 MB (.webm, .wav, .mp3, .m4a, .ogg).
+    - Forwards audio asynchronously to Groq's OpenAI-compatible whisper-large-v3-turbo endpoint.
+    """
+    org_id = (tenant.get("org_id") or DEFAULT_ORG_ID).strip() or DEFAULT_ORG_ID
+    client_ip = get_client_ip(request)
+    rate_key = f"voice:{org_id}:{client_ip}"
+    redis_limited = await rate_limiter._try_redis_limit(
+        rate_key, VOICE_RATE_LIMIT_MAX, VOICE_RATE_LIMIT_WINDOW_S
+    )
+    if redis_limited is not True:
+        rate_limiter._check_memory_limit(
+            rate_key, VOICE_RATE_LIMIT_MAX, VOICE_RATE_LIMIT_WINDOW_S
+        )
+
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="No audio file provided.")
+
+    safe_filename = Path(file.filename).name
+    file_ext = Path(safe_filename).suffix.lower()
+    if file_ext not in ALLOWED_VOICE_EXTENSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Unsupported audio format '{file_ext}'. "
+                f"Allowed formats: {', '.join(sorted(ALLOWED_VOICE_EXTENSIONS))}"
+            ),
+        )
+
+    try:
+        audio_bytes = await file.read()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Failed to read audio stream: {exc}") from exc
+
+    if not audio_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded audio file is empty.")
+    if len(audio_bytes) > MAX_VOICE_SIZE_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail="Audio file exceeds maximum allowed size of 10 MB.",
+        )
+
+    api_key = (os.getenv("GROQ_API_KEY") or getattr(settings, "GROQ_API_KEY", "") or "").strip()
+    if not api_key:
+        raise HTTPException(
+            status_code=503,
+            detail="Voice transcription unavailable: GROQ_API_KEY is not configured.",
+        )
+
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            groq_resp = await client.post(
+                GROQ_TRANSCRIPTION_URL,
+                headers={"Authorization": f"Bearer {api_key}"},
+                data={"model": "whisper-large-v3-turbo"},
+                files={
+                    "file": (
+                        safe_filename,
+                        audio_bytes,
+                        file.content_type or "audio/webm",
+                    )
+                },
+            )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Upstream Groq Whisper service unreachable: {exc}",
+        ) from exc
+
+    if groq_resp.status_code >= 400:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Groq Whisper transcription failed (HTTP {groq_resp.status_code}).",
+        )
+
+    try:
+        payload = groq_resp.json()
+        transcript = (payload.get("text") or "").strip()
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Invalid response from Groq Whisper service: {exc}",
+        ) from exc
+
+    return VoiceTranscribeResponse(
+        text=transcript,
+        provider="groq-whisper",
+        org_id=org_id,
+    )
 
 if __name__ == "__main__":
     import uvicorn
