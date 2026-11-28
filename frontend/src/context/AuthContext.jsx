@@ -69,6 +69,172 @@ function writeStoredOrg(org) {
   writeSessionStorage(ACTIVE_ORG_KEY, JSON.stringify(org));
 }
 
+export const BUILTIN_ORG_SLUGS = new Set(['nexus', 'amazon', 'flipkart']);
+
+export const DEFAULT_TENANT_PRESETS = {
+  nexus: [
+    {
+      id: 'org_nexus__test_01',
+      org_id: 'org_nexus',
+      code: 'TEST-01',
+      title: 'Return & Refund Policy',
+      category: 'HYBRID RAG',
+      query: 'What is the return policy window and refund timeline for items purchased online?',
+      tech_tag: 'ChromaDB + BM25',
+      source: 'enterprise_support_policies.md',
+    },
+    {
+      id: 'org_nexus__test_02',
+      org_id: 'org_nexus',
+      code: 'TEST-02',
+      title: 'International & Duties',
+      category: 'HYBRID RAG',
+      query: 'Do you offer international shipping, and are customs duties included at checkout?',
+      tech_tag: 'RRF k=60 Fusion',
+      source: 'enterprise_support_policies.md',
+    },
+    {
+      id: 'org_nexus__test_03',
+      org_id: 'org_nexus',
+      code: 'TEST-03',
+      title: 'Damaged Package Claim',
+      category: 'HYBRID RAG',
+      query: 'My package arrived damaged—what steps do I need to take for a free replacement?',
+      tech_tag: 'Cross-Encoder Top-4',
+      source: 'enterprise_support_policies.md',
+    },
+    {
+      id: 'org_nexus__test_04',
+      org_id: 'org_nexus',
+      code: 'TEST-04',
+      title: 'Hardware Warranty',
+      category: 'HYBRID RAG',
+      query: 'What warranty coverage is included with hardware products and what is excluded?',
+      tech_tag: 'CRAG Self-Correction',
+      source: 'enterprise_support_policies.md',
+    },
+    {
+      id: 'org_nexus__test_05',
+      org_id: 'org_nexus',
+      code: 'TEST-05',
+      title: 'Live Order Lookup',
+      category: 'SQLITE TOOL',
+      query: 'Check the live delivery status of order #7721',
+      tech_tag: 'orders table B-Tree',
+      source: 'orders',
+    },
+  ],
+  amazon: [
+    {
+      id: 'org_amazon__test_01',
+      org_id: 'org_amazon',
+      code: 'TEST-01',
+      title: '30-Day Return Window',
+      category: 'HYBRID RAG',
+      query: "What is Amazon Support's 30-day electronics return window and which devices are eligible?",
+      tech_tag: 'ChromaDB + BM25',
+      source: 'amazon_return_policy.md',
+    },
+    {
+      id: 'org_amazon__test_02',
+      org_id: 'org_amazon',
+      code: 'TEST-02',
+      title: 'Return Condition Rules',
+      category: 'HYBRID RAG',
+      query: 'What condition requirements, original accessories, and packaging are needed for Amazon returns?',
+      tech_tag: 'RRF k=60 Fusion',
+      source: 'amazon_return_policy.md',
+    },
+    {
+      id: 'org_amazon__test_03',
+      org_id: 'org_amazon',
+      code: 'TEST-03',
+      title: 'Amazon Refund Timeline',
+      category: 'HYBRID RAG',
+      query: 'How long does it take for Amazon refunds to be credited after carrier scan or inspection?',
+      tech_tag: 'Cross-Encoder Top-4',
+      source: 'amazon_return_policy.md',
+    },
+    {
+      id: 'org_amazon__test_04',
+      org_id: 'org_amazon',
+      code: 'TEST-04',
+      title: 'Prime Pickup & Lockers',
+      category: 'HYBRID RAG',
+      query: 'Do Prime-eligible Amazon returns qualify for free doorstep pickup or Amazon Hub Locker drop-off?',
+      tech_tag: 'CRAG Self-Correction',
+      source: 'amazon_return_policy.md',
+    },
+    {
+      id: 'org_amazon__test_05',
+      org_id: 'org_amazon',
+      code: 'TEST-05',
+      title: 'Amazon Order #7721',
+      category: 'SQLITE TOOL',
+      query: 'Check the live delivery status of order #7721',
+      tech_tag: 'Amazon Prime Logistics',
+      source: 'orders',
+    },
+  ],
+  flipkart: [
+    {
+      id: 'org_flipkart__test_01',
+      org_id: 'org_flipkart',
+      code: 'TEST-01',
+      title: '7-Day Replacement',
+      category: 'HYBRID RAG',
+      query: "What does Flipkart Support's 7-day replacement guarantee cover for electronics and accessories?",
+      tech_tag: 'ChromaDB + BM25',
+      source: 'flipkart_return_policy.md',
+    },
+    {
+      id: 'org_flipkart__test_02',
+      org_id: 'org_flipkart',
+      code: 'TEST-02',
+      title: 'Replacement Eligibility',
+      category: 'HYBRID RAG',
+      query: 'Which defective, damaged, or mismatched items qualify for Ekart Logistics pickup within 7 calendar days?',
+      tech_tag: 'RRF k=60 Fusion',
+      source: 'flipkart_return_policy.md',
+    },
+    {
+      id: 'org_flipkart__test_03',
+      org_id: 'org_flipkart',
+      code: 'TEST-03',
+      title: 'Out-of-Stock Refunds',
+      category: 'HYBRID RAG',
+      query: 'How are Flipkart refunds processed to the original payment method or Gift Card if a replacement is out of stock?',
+      tech_tag: 'Cross-Encoder Top-4',
+      source: 'flipkart_return_policy.md',
+    },
+    {
+      id: 'org_flipkart__test_04',
+      org_id: 'org_flipkart',
+      code: 'TEST-04',
+      title: 'Open-Box Delivery',
+      category: 'HYBRID RAG',
+      query: 'How does Ekart Logistics Open-Box Delivery verification work for high-value electronics?',
+      tech_tag: 'CRAG Self-Correction',
+      source: 'flipkart_return_policy.md',
+    },
+    {
+      id: 'org_flipkart__test_05',
+      org_id: 'org_flipkart',
+      code: 'TEST-05',
+      title: 'Flipkart Order #7721',
+      category: 'SQLITE TOOL',
+      query: 'Check the live delivery status of order #7721',
+      tech_tag: 'Ekart Logistics',
+      source: 'orders',
+    },
+  ],
+};
+
+export function getFallbackTenantPresets(slug) {
+  const key = (slug || '').trim().toLowerCase();
+  return DEFAULT_TENANT_PRESETS[key] || [];
+}
+
 export const DEFAULT_GUARDRAIL_PRESETS = [
   {
     id: 'guardrail_test_06',
@@ -207,7 +373,7 @@ export function AuthProvider({ children }) {
   const [authLoading, setAuthLoading] = useState(true);
   const [organizations, setOrganizations] = useState(FALLBACK_ORGS);
   const [activeOrg, setActiveOrg] = useState(initialOrg);
-  const [tenantPresets, setTenantPresets] = useState([]);
+  const [tenantPresets, setTenantPresets] = useState(() => getFallbackTenantPresets(initialOrg?.slug));
   const [guardrailPresets, setGuardrailPresets] = useState(DEFAULT_GUARDRAIL_PRESETS);
   const [presetsLoading, setPresetsLoading] = useState(true);
 
@@ -216,6 +382,7 @@ export function AuthProvider({ children }) {
   const activeOrgRef = useRef(initialOrg);
   const organizationsRef = useRef(FALLBACK_ORGS);
   const refreshPromiseRef = useRef(null);
+  const presetRetryTimerRef = useRef(null);
 
   const applyActiveOrg = useCallback((org) => {
     const nextOrg =
@@ -228,6 +395,7 @@ export function AuthProvider({ children }) {
         : DEFAULT_ORG;
     activeOrgRef.current = nextOrg;
     setActiveOrg(nextOrg);
+    setTenantPresets(getFallbackTenantPresets(nextOrg.slug));
     writeStoredOrg(nextOrg);
     return nextOrg;
   }, []);
@@ -584,8 +752,12 @@ export function AuthProvider({ children }) {
     [organizations, logout, clearAuthSession, applyActiveOrg]
   );
 
-  const refreshPresets = useCallback(async (slugOverride = null) => {
-    const targetSlug = slugOverride || activeOrgRef.current?.slug || DEFAULT_ORG.slug;
+  const refreshPresets = useCallback(async (slugOverride = null, isRetry = false) => {
+    const targetSlug = (slugOverride || activeOrgRef.current?.slug || DEFAULT_ORG.slug).toLowerCase();
+    if (presetRetryTimerRef.current) {
+      clearTimeout(presetRetryTimerRef.current);
+      presetRetryTimerRef.current = null;
+    }
     setPresetsLoading(true);
     try {
       const headers = new Headers();
@@ -600,16 +772,34 @@ export function AuthProvider({ children }) {
         credentials: 'include',
         headers,
       });
-      if (!res.ok) return null;
+      if (!res.ok) {
+        if (!isRetry) {
+          presetRetryTimerRef.current = setTimeout(() => {
+            refreshPresets(targetSlug, true);
+          }, 4000);
+        }
+        return null;
+      }
       const data = await res.json();
       if (Array.isArray(data?.tenant_presets)) {
-        setTenantPresets(data.tenant_presets);
+        if (data.tenant_presets.length > 0) {
+          setTenantPresets(data.tenant_presets);
+        } else if (BUILTIN_ORG_SLUGS.has(targetSlug)) {
+          setTenantPresets(getFallbackTenantPresets(targetSlug));
+        } else {
+          setTenantPresets([]);
+        }
       }
-      if (Array.isArray(data?.guardrail_presets)) {
+      if (Array.isArray(data?.guardrail_presets) && data.guardrail_presets.length > 0) {
         setGuardrailPresets(data.guardrail_presets);
       }
       return data;
     } catch {
+      if (!isRetry) {
+        presetRetryTimerRef.current = setTimeout(() => {
+          refreshPresets(targetSlug, true);
+        }, 4000);
+      }
       return null;
     } finally {
       setPresetsLoading(false);
@@ -618,6 +808,12 @@ export function AuthProvider({ children }) {
 
   useEffect(() => {
     refreshPresets(activeOrg?.slug);
+    return () => {
+      if (presetRetryTimerRef.current) {
+        clearTimeout(presetRetryTimerRef.current);
+        presetRetryTimerRef.current = null;
+      }
+    };
   }, [activeOrg?.org_id, activeOrg?.slug, refreshPresets]);
 
   const value = useMemo(
@@ -637,6 +833,7 @@ export function AuthProvider({ children }) {
       guardrailPresets,
       presetsLoading,
       refreshPresets,
+      fetchPresets: refreshPresets,
       authFetch,
       login,
       signup,

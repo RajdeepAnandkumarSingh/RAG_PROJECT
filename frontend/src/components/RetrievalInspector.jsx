@@ -144,8 +144,8 @@ export default function RetrievalInspector({
   const cragRunning = activeStages?.crag?.status === 'running';
 
   const cardSurface = isDark
-    ? 'bg-[#111827]/95 border-[#1E293B] text-slate-100 stripe-elevation'
-    : 'bg-white border-slate-200/90 text-[#0A2540] stripe-elevation';
+    ? 'bg-[#0B1222]/70 backdrop-blur-xl border-slate-700/70 text-slate-100 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08),0_12px_32px_-8px_rgba(0,0,0,0.65)]'
+    : 'bg-white/75 backdrop-blur-xl border-slate-300/80 text-[#0A2540] stripe-elevation';
 
   const latencyPillClass = isDark
     ? 'bg-[#635BFF]/15 text-indigo-300 border-[#635BFF]/30 font-mono tabular-nums'
@@ -196,18 +196,18 @@ export default function RetrievalInspector({
       initial={{ x: -24, opacity: 0 }}
       animate={{ x: 0, opacity: 1 }}
       transition={{ duration: 0.35, ease: [0.25, 1, 0.5, 1] }}
-      className={`w-80 border-r flex flex-col z-20 h-full overflow-hidden transition-colors stripe-ease ${
+      className={`w-80 border-r flex flex-col z-20 h-full overflow-hidden transition-colors stripe-ease bg-transparent ${
         isDark
-          ? 'bg-[#090D16]/95 border-[#1E293B] text-slate-100'
-          : 'bg-[#F6F9FC]/95 border-slate-200/90 text-[#0A2540]'
+          ? 'border-slate-800/70 text-slate-100'
+          : 'border-slate-300/80 text-[#0A2540]'
       }`}
     >
       {/* Inspector Header */}
       <div
-        className={`px-4 py-3.5 border-b flex items-center justify-between ${
+        className={`px-4 py-3.5 border-b flex items-center justify-between backdrop-blur-md ${
           isDark
-            ? 'border-[#1E293B] bg-[#0B1120]/90'
-            : 'border-slate-200/90 bg-white/90'
+            ? 'border-slate-800/70 bg-[#0B1120]/75'
+            : 'border-slate-300/80 bg-white/80'
         }`}
       >
         <div className="flex items-center gap-2.5">

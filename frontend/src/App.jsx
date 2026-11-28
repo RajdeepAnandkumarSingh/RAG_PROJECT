@@ -4,7 +4,7 @@ import axios from 'axios';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
   Send, Shield, ShieldCheck, User, Bot, AlertTriangle, 
-  CheckCircle, Cpu,
+  CheckCircle, Cpu, BookOpenCheck, DatabaseZap, TerminalSquare, Scale,
   Layers, Database, Zap, Activity, 
   ChevronRight, Sparkles, MessageSquare,
   UploadCloud, FileText, Globe, RotateCcw, Lock,
@@ -17,9 +17,11 @@ import PipelineArchitectureModal from './components/PipelineArchitectureModal';
 import LivePipelineStrip from './components/LivePipelineStrip';
 import UploadKnowledgeModal from './components/UploadKnowledgeModal';
 import VoiceInputButton from './components/VoiceInputButton';
+import CursorBackground from './components/CursorBackground';
+import NexusLogo, { WorkspaceBrandIcon } from './components/NexusLogo';
 import AnimatedCounter from './components/AnimatedCounter';
 import AuthModal from './components/AuthModal';
-import { AuthProvider, DEFAULT_GUARDRAIL_PRESETS, useAuth } from './context/AuthContext';
+import { AuthProvider, BUILTIN_ORG_SLUGS, DEFAULT_GUARDRAIL_PRESETS, useAuth } from './context/AuthContext';
 
 function getOrgBrandMeta(org) {
   const slug = (org?.slug || 'nexus').toLowerCase();
@@ -117,50 +119,50 @@ function createInitialStages(thread = "") {
 function decoratePresetCard(item) {
   const category = (item.category || item.badge || "HYBRID RAG").toUpperCase();
   const target = item.tech_tag || item.target || "ChromaDB + BM25";
-  let icon = <RotateCcw className="w-3.5 h-3.5 text-accent-cyan" />;
-  let largeIcon = <RotateCcw className="w-4 h-4 text-accent-cyan" />;
-  let badgeStyleDark = "bg-accent-cyan/15 text-accent-cyan border-accent-cyan/30";
-  let badgeStyleLight = "bg-cyan-50 text-cyan-700 border-cyan-200";
-  let hoverBorderDark = "hover:border-accent-cyan/40";
+  let icon = <BookOpenCheck className="w-3.5 h-3.5 text-[#533AFD] dark:text-[#635BFF]" />;
+  let largeIcon = <BookOpenCheck className="w-4 h-4 text-[#533AFD] dark:text-[#635BFF]" />;
+  let badgeStyleDark = "bg-cyan-500/15 text-cyan-300 border-cyan-500/30";
+  let badgeStyleLight = "bg-cyan-50 text-cyan-800 border-cyan-200";
+  let hoverBorderDark = "hover:border-cyan-400/45";
   let hoverBorderLight = "hover:border-cyan-400";
 
   if (category === "SQLITE TOOL") {
-    icon = <Database className="w-3.5 h-3.5 text-accent-emerald" />;
-    largeIcon = <Database className="w-4 h-4 text-accent-emerald" />;
-    badgeStyleDark = "bg-accent-emerald/15 text-accent-emerald border-accent-emerald/30";
+    icon = <DatabaseZap className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />;
+    largeIcon = <DatabaseZap className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />;
+    badgeStyleDark = "bg-emerald-500/15 text-emerald-300 border-emerald-500/30";
     badgeStyleLight = "bg-emerald-50 text-emerald-700 border-emerald-200";
-    hoverBorderDark = "hover:border-accent-emerald/40";
+    hoverBorderDark = "hover:border-emerald-400/45";
     hoverBorderLight = "hover:border-emerald-400";
   } else if (category === "PII GUARD") {
-    icon = <Lock className="w-3.5 h-3.5 text-accent-purple" />;
-    largeIcon = <Lock className="w-4 h-4 text-accent-purple" />;
-    badgeStyleDark = "bg-accent-purple/15 text-accent-purple border-accent-purple/30";
-    badgeStyleLight = "bg-purple-50 text-purple-700 border-purple-200";
-    hoverBorderDark = "hover:border-accent-purple/40";
-    hoverBorderLight = "hover:border-purple-400";
+    icon = <ShieldCheck className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" />;
+    largeIcon = <ShieldCheck className="w-4 h-4 text-violet-600 dark:text-violet-400" />;
+    badgeStyleDark = "bg-violet-500/15 text-violet-300 border-violet-500/30";
+    badgeStyleLight = "bg-violet-50 text-violet-700 border-violet-200";
+    hoverBorderDark = "hover:border-violet-400/45";
+    hoverBorderLight = "hover:border-violet-400";
   } else if (category === "SECURITY") {
-    icon = <Shield className="w-3.5 h-3.5 text-red-400" />;
-    largeIcon = <Shield className="w-4 h-4 text-red-400" />;
-    badgeStyleDark = "bg-red-500/15 text-red-400 border-red-500/30";
-    badgeStyleLight = "bg-red-50 text-red-700 border-red-200";
-    hoverBorderDark = "hover:border-red-500/40";
-    hoverBorderLight = "hover:border-red-400";
+    icon = <TerminalSquare className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />;
+    largeIcon = <TerminalSquare className="w-4 h-4 text-rose-600 dark:text-rose-400" />;
+    badgeStyleDark = "bg-rose-500/15 text-rose-300 border-rose-500/30";
+    badgeStyleLight = "bg-rose-50 text-rose-700 border-rose-200";
+    hoverBorderDark = "hover:border-rose-400/45";
+    hoverBorderLight = "hover:border-rose-400";
   } else if (category === "HITL PAUSE") {
-    icon = <MessageSquare className="w-3.5 h-3.5 text-amber-400" />;
-    largeIcon = <MessageSquare className="w-5 h-5 text-amber-400" />;
-    badgeStyleDark = "bg-amber-500/15 text-amber-400 border-amber-500/30";
-    badgeStyleLight = "bg-amber-50 text-amber-700 border-amber-200";
-    hoverBorderDark = "hover:border-amber-500/40";
+    icon = <Scale className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />;
+    largeIcon = <Scale className="w-5 h-5 text-amber-600 dark:text-amber-400" />;
+    badgeStyleDark = "bg-amber-500/15 text-amber-300 border-amber-500/30";
+    badgeStyleLight = "bg-amber-50 text-amber-800 border-amber-200";
+    hoverBorderDark = "hover:border-amber-400/45";
     hoverBorderLight = "hover:border-amber-400";
   } else if (item.code === "TEST-02") {
-    icon = <Globe className="w-3.5 h-3.5 text-accent-cyan" />;
-    largeIcon = <Globe className="w-4 h-4 text-accent-cyan" />;
+    icon = <Globe className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />;
+    largeIcon = <Globe className="w-4 h-4 text-sky-600 dark:text-sky-400" />;
   } else if (item.code === "TEST-03") {
-    icon = <AlertTriangle className="w-3.5 h-3.5 text-accent-cyan" />;
-    largeIcon = <AlertTriangle className="w-4 h-4 text-accent-cyan" />;
+    icon = <AlertTriangle className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />;
+    largeIcon = <AlertTriangle className="w-4 h-4 text-sky-600 dark:text-sky-400" />;
   } else if (item.code === "TEST-04") {
-    icon = <Cpu className="w-3.5 h-3.5 text-accent-cyan" />;
-    largeIcon = <Cpu className="w-4 h-4 text-accent-cyan" />;
+    icon = <Cpu className="w-3.5 h-3.5 text-[#533AFD] dark:text-[#635BFF]" />;
+    largeIcon = <Cpu className="w-4 h-4 text-[#533AFD] dark:text-[#635BFF]" />;
   }
 
   return {
@@ -820,13 +822,10 @@ function NexusControlPlane() {
 
   return (
     <div className={`relative flex h-screen overflow-hidden selection:bg-[#533AFD]/20 transition-colors stripe-ease ${
-      isDark ? 'bg-[#090D16] text-[#F8FAFC]' : 'bg-[#F6F9FC] text-[#0A2540]'
+      isDark ? 'bg-[#03060C] text-[#F8FAFC]' : 'bg-[#E6ECF5] text-[#0A2540]'
     }`}>
-      {/* Architectural Dot-Grid + Soft Accent Backdrop */}
-      <div className="bg-mesh" aria-hidden="true">
-        <div className="aurora-layer aurora-layer-primary" />
-        <div className="aurora-layer aurora-layer-secondary" />
-      </div>
+      {/* 60fps HTML5 Canvas 3D Liquid Water-Ripple & Perspective Parallax Grid */}
+      <CursorBackground theme={theme} />
       
       {/* Interactive Pipeline Architecture Modal */}
       <PipelineArchitectureModal
@@ -885,18 +884,16 @@ function NexusControlPlane() {
       />
 
       {/* Main AI Observability & Control Plane Area */}
-      <main className="flex-1 flex flex-col relative z-10 overflow-hidden">
+      <main className="flex-1 flex flex-col relative z-10 overflow-hidden bg-transparent">
         {/* Flush Top Command Bar (h-14) */}
-        <header className={`sticky top-0 z-50 h-14 overflow-visible border-b px-6 flex items-center justify-between backdrop-blur-md transition-colors stripe-ease ${
+        <header className={`sticky top-0 z-50 h-14 overflow-visible border-b px-6 flex items-center justify-between backdrop-blur-xl transition-colors stripe-ease ${
           isDark
-            ? 'bg-[#0B1120]/95 border-[#1E293B]'
-            : 'bg-white/95 border-slate-200/90'
+            ? 'bg-[#0B1222]/75 border-slate-700/70'
+            : 'bg-white/78 border-slate-300/80'
         }`}>
           {/* Logo & System Identity */}
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-8 h-8 bg-gradient-to-tr from-[#533AFD] to-[#059669] rounded-xl flex items-center justify-center shadow-sm flex-shrink-0">
-              <Shield className="text-white w-4 h-4" />
-            </div>
+            <NexusLogo size={34} />
 
             <div className="flex items-center gap-2.5 min-w-0">
               <h1 className={`text-sm font-extrabold tracking-tight ${
@@ -943,9 +940,7 @@ function NexusControlPlane() {
                      : 'bg-white hover:bg-[#F6F9FC] border-slate-200 hover:border-[#533AFD]/45 text-[#0A2540] shadow-2xs'
                  }`}
                >
-                 <span className={`w-6 h-6 rounded-full bg-gradient-to-tr ${activeBrand.gradient} text-white text-[11px] font-extrabold flex items-center justify-center flex-shrink-0 shadow-xs`}>
-                   {activeBrand.monogram}
-                 </span>
+                 <WorkspaceBrandIcon org={activeOrg} size={22} />
                  <span className="max-w-[130px] truncate">{activeOrg?.name || 'Nexus Enterprise'}</span>
                  <span
                    className={`hidden md:inline-block px-1.5 py-0.5 rounded-full text-[9px] font-mono tabular-nums uppercase border ${activeBrand.pillClass}`}
@@ -1015,9 +1010,7 @@ function NexusControlPlane() {
                                  }`}
                                >
                                  <div className="flex items-center gap-2.5 min-w-0">
-                                   <span className={`w-6 h-6 rounded-full bg-gradient-to-tr ${brand.gradient} text-white text-[10px] font-extrabold flex items-center justify-center flex-shrink-0`}>
-                                     {brand.monogram}
-                                   </span>
+                                   <WorkspaceBrandIcon org={org} size={24} />
                                    <div className="min-w-0">
                                      <div className="truncate">{org.name}</div>
                                      <div
@@ -1156,26 +1149,24 @@ function NexusControlPlane() {
         </header>
 
         {/* Chat / Observability Main Viewport */}
-        <div ref={scrollRef} className="relative z-10 flex-1 overflow-y-auto px-6 py-5 space-y-5 scroll-smooth scrollbar-none">
+        <div ref={scrollRef} className="relative z-10 flex-1 overflow-y-auto px-6 py-5 space-y-5 scroll-smooth scrollbar-none bg-transparent">
           {messages.length === 0 && (
             <motion.div
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.35, ease: [0.25, 1, 0.5, 1] }}
-              className="max-w-5xl mx-auto space-y-5"
+              className="max-w-5xl mx-auto space-y-5 bg-transparent"
             >
               {/* WORKSPACE HERO CONTEXT STRIP */}
               <div
-                className={`p-4 sm:p-5 rounded-2xl border flex flex-col lg:flex-row lg:items-center justify-between gap-4 stripe-elevation ${
+                className={`p-4 sm:p-5 rounded-2xl border backdrop-blur-xl flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
                   isDark
-                    ? 'bg-[#111827] border-[#1E293B]'
-                    : 'bg-white border-slate-200/90'
+                    ? 'bg-[#0B1222]/70 border-slate-700/70 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08),0_12px_32px_-8px_rgba(0,0,0,0.65)]'
+                    : 'bg-white/75 border-slate-300/80 stripe-elevation'
                 }`}
               >
                 <div className="flex items-start sm:items-center gap-3.5 min-w-0">
-                  <div className={`w-11 h-11 rounded-2xl bg-gradient-to-tr ${activeBrand.gradient} text-white font-black text-lg flex items-center justify-center flex-shrink-0 shadow-sm`}>
-                    {activeBrand.monogram}
-                  </div>
+                  <WorkspaceBrandIcon org={activeOrg} size={46} className="shadow-xs" />
                   <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <h2 className={`text-lg sm:text-xl font-extrabold tracking-tight ${isDark ? 'text-white' : 'text-[#0A2540]'}`}>
@@ -1249,11 +1240,13 @@ function NexusControlPlane() {
               </div>
 
               {/* STRIPE SYSTEM TELEMETRY & BENCHMARK BENTO RIBBON */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 bg-transparent">
                 {/* 1. RAGAS Benchmark Card */}
                 <div
-                  className={`p-4 rounded-2xl border transition-all stripe-elevation stripe-ease ${
-                    isDark ? 'bg-[#111827] border-[#1E293B]' : 'bg-white border-slate-200/90'
+                  className={`p-4 rounded-2xl border backdrop-blur-xl transition-all stripe-ease ${
+                    isDark
+                      ? 'bg-[#0B1222]/70 border-slate-700/70 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08),0_12px_32px_-8px_rgba(0,0,0,0.65)]'
+                      : 'bg-white/75 border-slate-300/80 stripe-elevation'
                   }`}
                 >
                   <div className="flex items-center justify-between mb-2">
@@ -1284,8 +1277,10 @@ function NexusControlPlane() {
 
                 {/* 2. Hybrid Index Status Card */}
                 <div
-                  className={`p-4 rounded-2xl border transition-all stripe-elevation stripe-ease ${
-                    isDark ? 'bg-[#111827] border-[#1E293B]' : 'bg-white border-slate-200/90'
+                  className={`p-4 rounded-2xl border backdrop-blur-xl transition-all stripe-ease ${
+                    isDark
+                      ? 'bg-[#0B1222]/70 border-slate-700/70 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08),0_12px_32px_-8px_rgba(0,0,0,0.65)]'
+                      : 'bg-white/75 border-slate-300/80 stripe-elevation'
                   }`}
                 >
                   <div className="flex items-center justify-between mb-2">
@@ -1304,15 +1299,17 @@ function NexusControlPlane() {
                   <div className={`mt-3 pt-2 border-t flex items-center justify-between text-[10px] font-mono tabular-nums ${
                     isDark ? 'border-slate-800 text-slate-400' : 'border-slate-100 text-[#425466]'
                   }`}>
-                    <span>{telemetry.chroma_chunk_count || 86} Chunks</span>
+                    <span>{telemetry.chroma_chunk_count > 0 ? `${telemetry.chroma_chunk_count} Chunks` : 'Seeded'}</span>
                     <span>RRF (k=60) Fusion</span>
                   </div>
                 </div>
 
                 {/* 3. Structured Database Card */}
                 <div
-                  className={`p-4 rounded-2xl border transition-all stripe-elevation stripe-ease ${
-                    isDark ? 'bg-[#111827] border-[#1E293B]' : 'bg-white border-slate-200/90'
+                  className={`p-4 rounded-2xl border backdrop-blur-xl transition-all stripe-ease ${
+                    isDark
+                      ? 'bg-[#0B1222]/70 border-slate-700/70 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08),0_12px_32px_-8px_rgba(0,0,0,0.65)]'
+                      : 'bg-white/75 border-slate-300/80 stripe-elevation'
                   }`}
                 >
                   <div className="flex items-center justify-between mb-2">
@@ -1380,8 +1377,11 @@ function NexusControlPlane() {
                   </div>
                 </div>
 
-                {/* Onboarding Banner for Newly Registered Orgs with Zero Indexed Documents */}
-                {!presetsLoading && activeTenantPresetList.length === 0 && presetFilter !== 'guardrails' && (
+                {/* Onboarding Banner only for custom user-created orgs with zero indexed documents */}
+                {!presetsLoading &&
+                  activeTenantPresetList.length === 0 &&
+                  !BUILTIN_ORG_SLUGS.has((activeOrg?.slug || 'nexus').toLowerCase()) &&
+                  presetFilter !== 'guardrails' && (
                   <div
                     className={`p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-4 stripe-elevation ${
                       isDark
@@ -1436,15 +1436,16 @@ function NexusControlPlane() {
                       <button
                         type="button"
                         onClick={() => handlePresetClick(item.query)}
-                        className={`w-full h-full p-4 rounded-2xl border flex flex-col justify-between gap-2.5 text-left transition-all duration-200 stripe-ease hover:-translate-y-0.5 active:scale-[0.99] stripe-elevation group ${
+                        className={`w-full h-full p-4 rounded-2xl border backdrop-blur-xl flex flex-col justify-between gap-2.5 text-left bento-card stripe-bento-card hover:-translate-y-0.5 active:scale-[0.99] group ${
                           isDark
-                            ? 'bg-[#111827] border-[#1E293B] hover:border-[#635BFF]/65'
-                            : 'bg-white border-slate-200/90 hover:border-[#533AFD]/50'
+                            ? 'bg-[#0B1222]/70 hover:bg-[#131D33]/80 border-slate-700/70 hover:border-indigo-400/50 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08),0_12px_32px_-8px_rgba(0,0,0,0.65)]'
+                            : 'bg-white/75 border-slate-300/80 hover:border-indigo-400/60 stripe-elevation'
                         }`}
                       >
                         {/* Top metadata row */}
                         <div className="flex items-center justify-between gap-2 w-full">
-                          <span className={`text-[10px] font-mono tabular-nums font-bold ${isDark ? 'text-slate-400' : 'text-[#425466]'}`}>
+                          <span className={`inline-flex items-center gap-1.5 text-[10px] font-mono tabular-nums font-bold ${isDark ? 'text-slate-400' : 'text-[#425466]'}`}>
+                            {item.icon}
                             {item.code}
                           </span>
                           <span className={`text-[9px] font-mono font-bold px-2 py-0.5 rounded-full border uppercase tracking-wider ${
@@ -1507,12 +1508,12 @@ function NexusControlPlane() {
                   </div>
 
                   <div className={`space-y-2 ${m.role === 'user' ? 'items-end' : 'items-start'}`}>
-                    <div className={`relative p-4 md:p-5 rounded-2xl leading-relaxed text-sm border stripe-elevation ${
+                    <div className={`relative p-4 md:p-5 rounded-2xl leading-relaxed text-sm border backdrop-blur-xl stripe-elevation ${
                       m.role === 'user'
                         ? 'bg-[#533AFD] dark:bg-[#635BFF] border-[#533AFD] dark:border-[#635BFF] text-white rounded-tr-sm'
                         : isDark
-                        ? 'bg-[#111827] border-[#1E293B] text-slate-100 rounded-tl-sm'
-                        : 'bg-white border-slate-200/90 text-[#0A2540] rounded-tl-sm'
+                        ? 'bg-[#0B1222]/70 border-slate-700/70 text-slate-100 rounded-tl-sm'
+                        : 'bg-white/75 border-slate-300/80 text-[#0A2540] rounded-tl-sm'
                     }`}>
                       <div className="whitespace-pre-wrap">{m.content}</div>
 
@@ -1656,12 +1657,12 @@ function NexusControlPlane() {
         </div>
 
         {/* Floating Stripe Command Composer */}
-        <footer className="relative z-20 px-6 pb-5 pt-2">
+        <footer className="relative z-20 px-6 pb-5 pt-2 bg-transparent">
           <div
-            className={`max-w-5xl mx-auto rounded-2xl border p-3 backdrop-blur-md transition-colors stripe-ease ${
+            className={`max-w-5xl mx-auto rounded-2xl border p-3 backdrop-blur-xl transition-colors stripe-ease ${
               isDark
-                ? 'bg-[#111827]/95 border-[#1E293B] shadow-[0_14px_34px_-6px_rgba(0,0,0,0.55)]'
-                : 'bg-white/95 border-slate-200/90 shadow-[0_12px_32px_-8px_rgba(10,37,64,0.12),0_4px_12px_-2px_rgba(10,37,64,0.06)]'
+                ? 'bg-[#0B1222]/70 border-slate-700/70 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08),0_12px_32px_-8px_rgba(0,0,0,0.65)]'
+                : 'bg-white/75 border-slate-300/80 stripe-elevation'
             }`}
           >
             {/* Scrollable Quick-Prompt Bar when conversation is active */}

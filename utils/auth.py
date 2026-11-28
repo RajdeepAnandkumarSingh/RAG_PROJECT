@@ -629,6 +629,27 @@ def seed_demo_users(
         conn.close()
 
 
+def init_and_seed_demo_users(
+    db_path: Optional[str] = None,
+    include_tenants: bool = True,
+) -> None:
+    """Idempotently initializes auth tables and seeds demo accounts on startup."""
+    init_auth_db(db_path)
+    seed_demo_users(db_path, include_tenants=include_tenants)
+
+
+def seed_tenant_presets(db_path: Optional[str] = None) -> None:
+    """Idempotently seeds built-in tenant presets (TEST-01..TEST-05) on startup."""
+    init_auth_db(db_path)
+    conn = _connect(db_path)
+    try:
+        cursor = conn.cursor()
+        _seed_default_tenant_presets(cursor, _utc_now().isoformat())
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def _format_org_row(row: sqlite3.Row) -> Dict[str, Any]:
     return {
         "org_id": row["org_id"],

@@ -21,6 +21,7 @@ import {
   Globe,
 } from 'lucide-react';
 import { ORG_DEMO_ACCOUNTS, useAuth } from '../context/AuthContext';
+import NexusLogo from './NexusLogo';
 
 function slugifyOrgName(name) {
   return name
@@ -268,15 +269,7 @@ export default function AuthModal({
               }`}
             >
               <div className="flex items-center gap-3">
-                <div
-                  className={`w-10 h-10 rounded-xl border flex items-center justify-center ${
-                    isDark
-                      ? 'bg-[#635BFF]/15 border-[#635BFF]/30 text-[#635BFF]'
-                      : 'bg-[#533AFD]/10 border-[#533AFD]/20 text-[#533AFD]'
-                  }`}
-                >
-                  <Shield className="w-5 h-5" />
-                </div>
+                <NexusLogo size={38} />
                 <div>
                   <div className="flex items-center gap-2">
                     <h2 className="text-sm font-bold tracking-tight">Nexus Control Plane Auth</h2>

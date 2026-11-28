@@ -58,6 +58,7 @@ from utils.auth import (
     get_org_presets,
     get_organization_by_slug,
     get_tenant_context,
+    init_and_seed_demo_users,
     init_auth_db,
     list_organizations,
     rate_limit_login,
@@ -73,19 +74,35 @@ from utils.auth import (
     rotate_refresh_session,
     save_uploaded_tenant_presets,
     seed_demo_users,
+    seed_tenant_presets,
     set_refresh_cookie,
     update_ingest_job,
 )
-from ingest import ensure_tenant_seed_docs_indexed, process_uploaded_file
+from ingest import ensure_tenant_seed_docs_indexed, process_uploaded_file, run_full_ingestion
+
+
+def _get_chroma_collection_count() -> int:
+    """Returns total document count in the ChromaDB collection (0 if missing or empty)."""
+    try:
+        import chromadb
+        client = chromadb.PersistentClient(path=settings.CHROMA_PERSIST_DIRECTORY)
+        col = client.get_or_create_collection(settings.CHROMA_COLLECTION_NAME)
+        return int(col.count())
+    except Exception:
+        return 0
 
 
 @asynccontextmanager
 async def lifespan(app_instance: FastAPI):
-    await asyncio.to_thread(init_auth_db)
-    await asyncio.to_thread(seed_demo_users, None, True)
+    await asyncio.to_thread(init_and_seed_demo_users)
     await asyncio.to_thread(init_orders_table)
+    await asyncio.to_thread(seed_tenant_presets)
     try:
-        await asyncio.to_thread(ensure_tenant_seed_docs_indexed)
+        doc_count = await asyncio.to_thread(_get_chroma_collection_count)
+        if doc_count == 0:
+            await asyncio.to_thread(run_full_ingestion)
+        else:
+            await asyncio.to_thread(ensure_tenant_seed_docs_indexed)
     except Exception:
         pass
     yield

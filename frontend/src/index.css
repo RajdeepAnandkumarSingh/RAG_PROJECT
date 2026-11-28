@@ -2,9 +2,9 @@
 @import "@xyflow/react/dist/style.css";
 
 @theme {
-  --color-dark-950: #090D16;
-  --color-dark-900: #111827;
-  --color-dark-800: #161F30;
+  --color-dark-950: #03060C;
+  --color-dark-900: #0D1424;
+  --color-dark-800: #162033;
   --color-dark-700: #1E293B;
   --color-dark-600: #334155;
   --color-dark-500: #475569;
@@ -13,7 +13,7 @@
   --color-stripe-slate: #425466;
   --color-stripe-indigo: #533AFD;
   --color-stripe-indigo-dark: #635BFF;
-  --color-stripe-canvas: #F6F9FC;
+  --color-stripe-canvas: #E6ECF5;
 
   --color-primary-light: #635BFF;
   --color-primary: #533AFD;
@@ -21,7 +21,7 @@
 
   --color-accent-purple: #8b5cf6;
   --color-accent-cyan: #06b6d4;
-  --color-accent-emerald: #059669;
+  --color-accent-emerald: #10b981;
 
   --animate-pulse-slow: pulse 4s cubic-bezier(0.4, 0, 0.6, 1) infinite;
   --animate-glow: glow 2s ease-in-out infinite alternate;
@@ -39,58 +39,58 @@
 }
 
 :root {
-  --color-canvas: #F6F9FC;
+  --color-canvas: #E6ECF5;
   --color-surface: #FFFFFF;
   --color-surface-hover: #F8FAFC;
   --color-surface-subtle: #F1F5F9;
-  --color-border: #E2E8F0;
-  --color-border-subtle: rgba(10, 37, 64, 0.08);
+  --color-border: rgba(203, 213, 225, 0.8);
+  --color-border-subtle: rgba(15, 23, 42, 0.1);
   --color-text-primary: #0A2540;
   --color-text-secondary: #425466;
   --color-text-muted: #64748B;
   --color-accent-indigo: #533AFD;
-  --color-glass-header: rgba(255, 255, 255, 0.95);
-  --color-glass-sidebar: rgba(255, 255, 255, 0.94);
+  --color-glass-header: rgba(255, 255, 255, 0.78);
+  --color-glass-sidebar: transparent;
   --color-input-bg: #FFFFFF;
-  --color-scrollbar-track: #F6F9FC;
-  --color-scrollbar-thumb: #CBD5E1;
+  --color-scrollbar-track: #E6ECF5;
+  --color-scrollbar-thumb: #94A3B8;
   --ease-stripe: cubic-bezier(0.25, 1, 0.5, 1);
 }
 
 [data-theme="light"], .theme-light {
-  --color-canvas: #F6F9FC;
+  --color-canvas: #E6ECF5;
   --color-surface: #FFFFFF;
   --color-surface-hover: #F8FAFC;
   --color-surface-subtle: #F1F5F9;
-  --color-border: #E2E8F0;
-  --color-border-subtle: rgba(10, 37, 64, 0.08);
+  --color-border: rgba(203, 213, 225, 0.8);
+  --color-border-subtle: rgba(15, 23, 42, 0.1);
   --color-text-primary: #0A2540;
   --color-text-secondary: #425466;
   --color-text-muted: #64748B;
   --color-accent-indigo: #533AFD;
-  --color-glass-header: rgba(255, 255, 255, 0.95);
-  --color-glass-sidebar: rgba(255, 255, 255, 0.94);
+  --color-glass-header: rgba(255, 255, 255, 0.78);
+  --color-glass-sidebar: transparent;
   --color-input-bg: #FFFFFF;
-  --color-scrollbar-track: #F6F9FC;
-  --color-scrollbar-thumb: #CBD5E1;
+  --color-scrollbar-track: #E6ECF5;
+  --color-scrollbar-thumb: #94A3B8;
 }
 
 [data-theme="dark"], .theme-dark {
-  --color-canvas: #090D16;
-  --color-surface: #111827;
-  --color-surface-hover: #182235;
+  --color-canvas: #03060C;
+  --color-surface: #0D1424;
+  --color-surface-hover: #162033;
   --color-surface-subtle: #0B1120;
-  --color-border: #1E293B;
+  --color-border: rgba(51, 65, 85, 0.7);
   --color-border-subtle: rgba(255, 255, 255, 0.08);
   --color-text-primary: #F8FAFC;
   --color-text-secondary: #94A3B8;
   --color-text-muted: #64748B;
   --color-accent-indigo: #635BFF;
-  --color-glass-header: rgba(11, 17, 32, 0.95);
-  --color-glass-sidebar: rgba(9, 13, 22, 0.96);
-  --color-input-bg: #111827;
-  --color-scrollbar-track: #090D16;
-  --color-scrollbar-thumb: #1E293B;
+  --color-glass-header: rgba(11, 17, 32, 0.85);
+  --color-glass-sidebar: transparent;
+  --color-input-bg: #0D1424;
+  --color-scrollbar-track: #03060C;
+  --color-scrollbar-thumb: #334155;
 }
 
 body {
@@ -103,64 +103,177 @@ body {
   transition: background-color 0.25s var(--ease-stripe), color 0.25s var(--ease-stripe);
 }
 
-/* Stripe Precision Architectural Dot-Grid + Soft Accent Wash */
+/* Stripe-Inspired Aurora Mesh & Architectural Dot-Grid Fixed Layer */
 .bg-mesh {
   position: fixed;
   inset: 0;
   z-index: 0;
   pointer-events: none;
   overflow: hidden;
+  background-color: var(--color-canvas);
 }
 
-.theme-light .bg-mesh {
-  background-color: #F6F9FC;
-  background-image:
-    radial-gradient(rgba(10, 37, 64, 0.085) 1px, transparent 1px),
-    radial-gradient(60% 45% at 88% 4%, rgba(83, 58, 253, 0.06) 0%, transparent 70%),
-    radial-gradient(50% 40% at 12% 92%, rgba(5, 150, 105, 0.05) 0%, transparent 70%);
-  background-size: 22px 22px, 100% 100%, 100% 100%;
-}
-
-.theme-dark .bg-mesh {
-  background-color: #090D16;
-  background-image:
-    radial-gradient(rgba(148, 163, 184, 0.09) 1px, transparent 1px),
-    radial-gradient(60% 45% at 85% 6%, rgba(99, 91, 255, 0.14) 0%, transparent 72%),
-    radial-gradient(50% 42% at 15% 88%, rgba(5, 150, 105, 0.09) 0%, transparent 70%);
-  background-size: 22px 22px, 100% 100%, 100% 100%;
-}
-
+/* Layer 1: Stripe Diagonal Conic + Radial Aurora Ribbon (blur 80px, saturate 1.4, 24s drift) */
 .aurora-layer {
   position: absolute;
-  inset: -20%;
+  inset: -16%;
   pointer-events: none;
   will-change: transform;
-}
-
-.theme-dark .aurora-layer-primary {
-  background-image:
-    radial-gradient(45% 40% at 18% 15%, rgba(99, 91, 255, 0.11) 0%, transparent 70%),
-    radial-gradient(48% 42% at 82% 20%, rgba(5, 150, 105, 0.08) 0%, transparent 72%);
-  animation: aurora-drift-a 32s ease-in-out infinite alternate;
-}
-
-.theme-dark .aurora-layer-secondary {
-  background-image:
-    radial-gradient(42% 38% at 70% 72%, rgba(99, 91, 255, 0.08) 0%, transparent 68%);
-  animation: aurora-drift-b 38s ease-in-out infinite alternate;
+  filter: blur(80px) saturate(1.4);
 }
 
 .theme-light .aurora-layer-primary {
+  opacity: 0.18;
   background-image:
-    radial-gradient(46% 42% at 16% 14%, rgba(83, 58, 253, 0.045) 0%, transparent 70%),
-    radial-gradient(48% 42% at 84% 18%, rgba(5, 150, 105, 0.04) 0%, transparent 72%);
-  animation: aurora-drift-a 32s ease-in-out infinite alternate;
+    radial-gradient(36% 34% at 14% 12%, #533AFD 0%, transparent 70%),
+    radial-gradient(34% 32% at 50% 8%, #06B6D4 0%, transparent 70%),
+    radial-gradient(36% 34% at 86% 42%, #10B981 0%, transparent 72%),
+    conic-gradient(from 125deg at 50% 25%, #533AFD, #06B6D4, #10B981, #3B82F6, #533AFD);
+  animation: aurora-drift-a 24s ease-in-out infinite alternate;
 }
 
 .theme-light .aurora-layer-secondary {
+  opacity: 0.11;
   background-image:
-    radial-gradient(40% 38% at 74% 72%, rgba(83, 58, 253, 0.035) 0%, transparent 68%);
-  animation: aurora-drift-b 38s ease-in-out infinite alternate;
+    radial-gradient(34% 32% at 74% 55%, #533AFD 0%, transparent 70%),
+    radial-gradient(34% 32% at 24% 60%, #06B6D4 0%, transparent 70%);
+  animation: aurora-drift-b 24s ease-in-out infinite alternate;
+}
+
+.theme-dark .aurora-layer-primary {
+  opacity: 0.42;
+  background-image:
+    radial-gradient(38% 36% at 14% 12%, #533AFD 0%, transparent 70%),
+    radial-gradient(36% 34% at 50% 8%, #06B6D4 0%, transparent 70%),
+    radial-gradient(38% 36% at 86% 44%, #10B981 0%, transparent 72%),
+    conic-gradient(from 125deg at 50% 25%, #533AFD, #06B6D4, #10B981, #3B82F6, #533AFD);
+  animation: aurora-drift-a 24s ease-in-out infinite alternate;
+}
+
+.theme-dark .aurora-layer-secondary {
+  opacity: 0.24;
+  background-image:
+    radial-gradient(36% 34% at 74% 56%, #533AFD 0%, transparent 70%),
+    radial-gradient(36% 34% at 24% 60%, #10B981 0%, transparent 70%);
+  animation: aurora-drift-b 24s ease-in-out infinite alternate;
+}
+
+/* Layer 2: Architectural 24px Dot-Matrix + 96px Line Grid with radial fade */
+.bg-architectural-grid {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  -webkit-mask-image: radial-gradient(ellipse 85% 75% at 50% 20%, #000 50%, transparent 100%);
+  mask-image: radial-gradient(ellipse 85% 75% at 50% 20%, #000 50%, transparent 100%);
+}
+
+.theme-light .bg-architectural-grid {
+  background-image:
+    radial-gradient(rgba(15, 23, 42, 0.14) 1px, transparent 1px),
+    linear-gradient(to right, rgba(99, 102, 241, 0.08) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(99, 102, 241, 0.08) 1px, transparent 1px);
+  background-size: 24px 24px, 96px 96px, 96px 96px;
+}
+
+.theme-dark .bg-architectural-grid {
+  background-image:
+    radial-gradient(rgba(148, 163, 184, 0.28) 1px, transparent 1px),
+    linear-gradient(to right, rgba(99, 102, 241, 0.08) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(99, 102, 241, 0.08) 1px, transparent 1px);
+  background-size: 24px 24px, 96px 96px, 96px 96px;
+}
+
+/* Layer 2: 640px Cursor Aurora Spotlight */
+.cursor-aurora-spotlight {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  will-change: background;
+  transition: opacity 0.25s var(--ease-stripe);
+}
+
+.theme-dark .cursor-aurora-spotlight {
+  background: radial-gradient(
+    640px circle at var(--cursor-x, 50vw) var(--cursor-y, 30vh),
+    rgba(99, 102, 241, 0.22),
+    rgba(6, 182, 212, 0.12) 40%,
+    transparent 75%
+  );
+}
+
+.theme-light .cursor-aurora-spotlight {
+  background: radial-gradient(
+    640px circle at var(--cursor-x, 50vw) var(--cursor-y, 30vh),
+    rgba(83, 58, 253, 0.11),
+    rgba(6, 182, 212, 0.07) 40%,
+    transparent 75%
+  );
+}
+
+/* Layer 3: Cursor-Illuminated 24px Cyan-Indigo Dot-Matrix + 96px Hairline Grid */
+.cursor-illuminated-grid {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  -webkit-mask-image: radial-gradient(
+    280px circle at var(--cursor-x, 50vw) var(--cursor-y, 30vh),
+    #000 0%,
+    rgba(0, 0, 0, 0.45) 45%,
+    transparent 100%
+  );
+  mask-image: radial-gradient(
+    280px circle at var(--cursor-x, 50vw) var(--cursor-y, 30vh),
+    #000 0%,
+    rgba(0, 0, 0, 0.45) 45%,
+    transparent 100%
+  );
+}
+
+.theme-dark .cursor-illuminated-grid {
+  background-image:
+    radial-gradient(rgba(56, 189, 248, 0.55) 1.25px, transparent 1.25px),
+    linear-gradient(to right, rgba(99, 102, 241, 0.22) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(99, 102, 241, 0.22) 1px, transparent 1px);
+  background-size: 24px 24px, 96px 96px, 96px 96px;
+}
+
+.theme-light .cursor-illuminated-grid {
+  background-image:
+    radial-gradient(rgba(83, 58, 253, 0.42) 1.25px, transparent 1.25px),
+    linear-gradient(to right, rgba(83, 58, 253, 0.14) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(83, 58, 253, 0.14) 1px, transparent 1px);
+  background-size: 24px 24px, 96px 96px, 96px 96px;
+}
+
+@media (prefers-reduced-motion: reduce), (pointer: coarse) {
+  .cursor-aurora-spotlight,
+  .cursor-illuminated-grid {
+    display: none;
+  }
+}
+
+.bento-card {
+  position: relative;
+  transition: transform 200ms cubic-bezier(0.25, 1, 0.5, 1),
+              background-color 200ms cubic-bezier(0.25, 1, 0.5, 1),
+              border-color 200ms cubic-bezier(0.25, 1, 0.5, 1),
+              box-shadow 200ms cubic-bezier(0.25, 1, 0.5, 1);
+}
+
+.theme-dark .bento-card:hover {
+  border-color: rgba(129, 140, 248, 0.55);
+  box-shadow:
+    inset 0 1px 0 0 rgba(165, 180, 252, 0.22),
+    0 14px 34px -8px rgba(0, 0, 0, 0.7),
+    0 0 22px -6px rgba(99, 102, 241, 0.24);
+}
+
+.theme-light .bento-card:hover {
+  border-color: rgba(83, 58, 253, 0.45);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.95),
+    0 12px 28px -6px rgba(83, 58, 253, 0.12),
+    0 4px 12px -2px rgba(10, 37, 64, 0.06);
 }
 
 .stripe-ease {
@@ -168,21 +281,37 @@ body {
 }
 
 .stripe-elevation {
-  box-shadow: 0 6px 16px -4px rgba(10, 37, 64, 0.06), 0 2px 6px -1px rgba(10, 37, 64, 0.04);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.9),
+    0 8px 24px -6px rgba(10, 37, 64, 0.08),
+    0 2px 6px -1px rgba(10, 37, 64, 0.04);
 }
 
 .theme-dark .stripe-elevation {
-  box-shadow: 0 10px 24px -6px rgba(0, 0, 0, 0.45), 0 2px 8px -1px rgba(0, 0, 0, 0.32);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.08),
+    0 12px 32px -8px rgba(0, 0, 0, 0.65);
+}
+
+.stripe-bento-card {
+  transition: transform 200ms cubic-bezier(0.25, 1, 0.5, 1),
+              background-color 200ms cubic-bezier(0.25, 1, 0.5, 1),
+              border-color 200ms cubic-bezier(0.25, 1, 0.5, 1),
+              box-shadow 200ms cubic-bezier(0.25, 1, 0.5, 1);
+}
+
+.stripe-bento-card:hover {
+  transform: translateY(-2px);
 }
 
 @keyframes aurora-drift-a {
-  0% { transform: translate3d(-1.5%, -1%, 0) scale(1); }
-  100% { transform: translate3d(1.5%, 2%, 0) scale(1.03); }
+  0% { transform: translate3d(-2%, -1.5%, 0) scale(1); }
+  100% { transform: translate3d(2%, 2%, 0) scale(1.05); }
 }
 
 @keyframes aurora-drift-b {
-  0% { transform: translate3d(1.5%, 1%, 0) scale(1.02); }
-  100% { transform: translate3d(-1.5%, -1.5%, 0) scale(1); }
+  0% { transform: translate3d(2%, 1.5%, 0) scale(1.03); }
+  100% { transform: translate3d(-2%, -1.5%, 0) scale(1); }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -212,16 +341,16 @@ body {
 
 /* ReactFlow Dark & Light Mode Control Parity */
 .theme-dark .react-flow__controls {
-  background: rgba(17, 24, 39, 0.94);
-  border: 1px solid #1E293B;
+  background: rgba(13, 20, 36, 0.9);
+  border: 1px solid rgba(51, 65, 85, 0.7);
   border-radius: 0.75rem;
-  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.65);
   overflow: hidden;
 }
 
 .theme-dark .react-flow__controls-button {
   background: transparent;
-  border-bottom: 1px solid #1E293B;
+  border-bottom: 1px solid rgba(51, 65, 85, 0.7);
   color: #CBD5E1;
   fill: #CBD5E1;
 }
@@ -233,22 +362,22 @@ body {
 }
 
 .theme-light .react-flow__controls {
-  background: rgba(255, 255, 255, 0.96);
-  border: 1px solid #E2E8F0;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid rgba(203, 213, 225, 0.8);
   border-radius: 0.75rem;
-  box-shadow: 0 6px 16px -4px rgba(10, 37, 64, 0.08);
+  box-shadow: 0 8px 24px -6px rgba(10, 37, 64, 0.08);
   overflow: hidden;
 }
 
 .theme-light .react-flow__controls-button {
   background: transparent;
-  border-bottom: 1px solid #E2E8F0;
+  border-bottom: 1px solid rgba(203, 213, 225, 0.8);
   color: #425466;
   fill: #425466;
 }
 
 .theme-light .react-flow__controls-button:hover {
-  background: #F6F9FC;
+  background: #E8EEF6;
   color: #533AFD;
   fill: #533AFD;
 }
