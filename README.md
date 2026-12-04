@@ -11,7 +11,7 @@ app_port: 7860
 
 # NEXUS RAG — Enterprise Multi-Tenant Agentic Control Plane
 
-**Nexus RAG is a multi-tenant AI customer support engine that isolates every organization's documents, order records, and semantic cache behind strict `org_id` boundaries. It pairs hybrid vector-plus-keyword retrieval with Corrective RAG self-reflection, 3-state circuit breaking, live TTFT/USD FinOps telemetry, and two-way Voice I/O inside a ~300 MB ONNX container.**
+**Nexus RAG is a multi-tenant AI customer support engine that isolates every organization's documents, order records, and semantic cache behind strict `org_id` boundaries. It solves cross-tenant data leaks, exact-ID search failures, and LLM hallucinations by pairing hybrid vector-plus-keyword retrieval with Corrective RAG self-reflection, 3-state circuit breaking, live TTFT/USD FinOps telemetry, and two-way Voice I/O inside a ~300 MB ONNX container.**
 
 <p>
   <a href="https://nexus-rag-control-plane.vercel.app"><img src="https://img.shields.io/badge/Live%20Control%20Plane-Vercel%20Edge-000000?style=for-the-badge&logo=vercel&logoColor=white" alt="Live Control Plane" /></a>
@@ -30,7 +30,7 @@ app_port: 7860
   <a href="#quickstart">Quickstart</a>
 </p>
 
-![Nexus RAG Architecture](docs/architecture-diagram.png)
+![Nexus RAG Control Plane](docs/screenshots/control-plane-dark.png)
 
 </div>
 
@@ -65,9 +65,75 @@ Most "tutorial RAG" demos break the moment they leave a developer's laptop. When
 
 ---
 
+<a id="architecture"></a>
+
+## System Architecture
+
+```mermaid
+flowchart TD
+    subgraph Client["React 19 Control Plane & Two-Way Voice I/O"]
+        UI["React 19 + Vite UI + SSE Retrieval Inspector"]
+        VoiceUI["Two-Way Voice I/O: Web Speech API + TTS Readout"]
+    end
+
+    UI -->|"SSE Stream & REST (JWT + X-Org-Slug)"| Gateway
+    VoiceUI -->|"Audio <= 10MB (.webm/.wav/.mp3)"| VoiceAPI
+
+    subgraph API["FastAPI Multi-Tenant Gateway & FinOps"]
+        Gateway["Tenant Context Resolver: JWT > X-Org-Slug > org_nexus"]
+        FinOps["Token FinOps & TTFT Tracker: quota:{org_id}:{date}, ttft_ms, USD"]
+        VoiceAPI["POST /api/voice/transcribe: Groq Whisper whisper-large-v3-turbo"]
+        IngestWorker["Async HTTP 202 Ingestion Worker: GET /api/ingest/status/{job_id}"]
+    end
+
+    Gateway --> FinOps
+    Gateway --> IngestWorker
+    FinOps --> Guardrail
+
+    subgraph Orchestrator["4-Branch LangGraph Stateful Orchestrator"]
+        Guardrail["Guardrail & Router: PII Scrubber + Groq Intent Router"]
+        Cache{"Redis Semantic Cache: semcache:{org_id}:*"}
+
+        Guardrail -->|"Branch 1: prompt_injection"| Refusal["Safe Refusal Node"]
+        Guardrail -->|"Branch 2: escalation_hitl"| HITL["HITL Escalation Pause (Same-Org Supervisor RBAC)"]
+        Guardrail -->|"Branch 3: live_order_tool"| OrderDB["SQLite B-Tree Lookup: orders & upload_{org_id}_*"]
+        Guardrail -->|"Branch 4: safe_rag"| Cache
+
+        Cache -->|"HIT (< 15ms, $0.00)"| StreamOut["SSE Stream & done (ttft_ms, tokens_used, query_cost_usd)"]
+        Cache -->|"MISS"| Hybrid["Hybrid Search: ChromaDB (org_id) + per-org BM25 RRF k=60"]
+        Hybrid --> DegLadder{"Graceful Degradation Ladder"}
+        DegLadder -->|"FULL"| FlashRank["FlashRank Cross-Encoder (Top-4)"]
+        DegLadder -->|"SHED_RERANK (inflight >= 6)"| ShedTop2["Skip Rerank (Top-2, max_retries=0)"]
+        FlashRank --> CRAG{"CRAG Self-Correction Loop"}
+        ShedTop2 --> CRAG
+        CRAG -->|"Irrelevant (Max 1 Retry)"| Rewrite["Query Reformulation"]
+        Rewrite --> Hybrid
+        CRAG -->|"Relevant"| CB{"3-State Circuit Breaker (CLOSED / OPEN / HALF_OPEN)"}
+        CB -->|"CLOSED / HALF_OPEN"| Synth["Grounded Synthesizer (Groq Llama 3.3)"]
+        CB -->|"OPEN (3 Failures)"| Fallback["EXTRACTIVE_FALLBACK: Top-2 Grounded Snippets"]
+    end
+
+    subgraph Storage["4-Layer org_id Storage & Observability"]
+        StorageLayer["ChromaDB Metadata Filter | data/bm25/{org_id}.pkl | Partitioned SQLite | Redis"]
+        Langfuse["Langfuse Cloud Distributed Tracing"]
+    end
+
+    IngestWorker --> StorageLayer
+    Hybrid <--> StorageLayer
+    OrderDB <--> StorageLayer
+    Synth --> StreamOut
+    Fallback --> StreamOut
+    Refusal --> StreamOut
+    OrderDB --> StreamOut
+    HITL --> StreamOut
+    StreamOut --> Langfuse
+```
+
+---
+
 <a id="theoretical-foundations"></a>
 
-## How It Works Under the Hood (Theoretical Foundations)
+## Theoretical Foundations & Production Trade-Offs
 
 ### 1. Hybrid Retrieval & Reciprocal Rank Fusion (`RRF, k=60`)
 
@@ -86,7 +152,7 @@ Running a cross-attention transformer over an entire corpus is computationally p
 1. **Stage 1 — Bi-Encoder Candidate Generation ($O(1)$ / Sub-Millisecond):** Document vectors are precomputed once at ingestion time via quantized ONNX `all-MiniLM-L6-v2` and indexed in ChromaDB alongside per-org BM25 pickles.
 2. **Stage 2 — Cross-Encoder Reranking (`ms-marco-MiniLM-L-12-v2`):** FlashRank concatenates `[CLS] query [SEP] chunk [SEP]` for the fused candidates and performs **full token-level self-attention** across query and document terms simultaneously, outputting calibrated relevance logits for the top 4 chunks.
 
-### 3. Corrective RAG (`CRAG`) & Cyclic `StateGraph` Orchestration
+### 3. Cyclic CRAG `StateGraph` Orchestration
 
 A linear RAG pipeline cannot recover when retrieval returns weak context. Nexus RAG models orchestration as a **cyclic LangGraph `StateGraph`** with 4 deterministic branches and a bounded self-correction loop:
 
@@ -94,7 +160,7 @@ A linear RAG pipeline cannot recover when retrieval returns weak context. Nexus 
 - **CRAG Self-Correction Loop:** `grade_documents_node` uses structured Pydantic output (`GradeResult`) to verify chunk relevance *before* generation. If irrelevant and `retry_count < policy["max_retries"]` (`1` under `FULL` load), `rewrite_query` reformulates the query and loops back to `retrieve` (up to 2 total retrieval passes) before escalating to `human_review_node` (`HITL`) if evidence remains insufficient.
 - **Human-in-the-Loop (`HITL`) Checkpoints:** High-liability triggers (legal threats, fraud disputes, or exhausted CRAG retries) pause execution cleanly via LangGraph checkpoints and require a same-org `Supervisor` JWT on `POST /api/chat/resume` (`HTTP 403` on cross-tenant attempts).
 
-### 4. 4-Layer Defense-in-Depth Multi-Tenancy (`org_id`)
+### 4. 4-Layer `org_id` Storage Isolation
 
 UI-level filtering is never enough to prevent cross-tenant leakage. Nexus RAG resolves `org_id` at the FastAPI dependency boundary (enforcing strict precedence: authenticated `JWT org_id` > `X-Org-Slug` header > `org_nexus`) and enforces isolation independently at all four storage layers:
 
@@ -103,72 +169,16 @@ UI-level filtering is never enough to prevent cross-tenant leakage. Nexus RAG re
 3. **Partitioned SQLite Schema:** `orders` and `users` enforce composite keys scoped by `org_id`, and uploaded CSV/XLSX sheets are materialized into org-prefixed tables (`upload_{org_id}_{table_name}`).
 4. **Namespaced Redis Keys:** Semantic cache entries (`semcache:{org_id}:{hash}`) and HITL escalation records are strictly tenant-scoped; uploading a file invalidates only that organization's cache keys.
 
-### 5. Distributed Resilience (`CircuitBreaker` & `GracefulDegradation`) & FinOps
+### 5. 3-State Circuit Breaker, Degradation Ladder & FinOps
 
 - **3-State Circuit Breaker (`CLOSED` -> `OPEN` -> `HALF_OPEN`):** Trips `OPEN` after 3 consecutive upstream Groq failures (30-second cooldown) and tests recovery via `HALF_OPEN`. While `OPEN`, `grade_documents_node` and `generate_node` bypass Groq entirely and return top-2 grounded excerpts (`EXTRACTIVE_FALLBACK`, `degraded_mode=True`).
-- **Progressive Load Shedding:** `GracefulDegradationController` monitors concurrent inflight requests. At `>= 6` concurrent requests (`SHED_RERANK`), it skips FlashRank reranking, caps `top_k=2`, and sets `max_retries=0` to protect tail latency.
+- **Graceful Degradation Ladder:** `GracefulDegradationController` monitors concurrent inflight requests. At `>= 6` concurrent requests (`SHED_RERANK`), it skips FlashRank reranking, caps `top_k=2`, and sets `max_retries=0` to protect tail latency.
 - **Semantic Cache & FinOps:** Queries hitting `semcache:{org_id}:*` at cosine similarity `>= 0.92` bypass retrieval and LLM inference (`<15 ms`, `$0.00` token spend). Every request records `ttft_ms`, daily quota usage (`quota:{org_id}:{YYYY-MM-DD}`, enforcing `HTTP 429` + `Retry-After`), and estimated USD cost using Groq Llama 3.3 70B rates (`$0.59 / 1M` prompt, `$0.79 / 1M` completion).
 
----
+### 6. Built for Reality: ONNX `~300 MB` RAM & AI Quality Gates
 
-<a id="architecture"></a>
-
-## System Architecture
-
-```mermaid
-flowchart TD
-    subgraph Client["React Control Plane & Voice I/O"]
-        UI["React 18 + Vite UI + Retrieval Inspector"]
-        VoiceUI["Two-Way Voice I/O: Web Speech API + TTS"]
-    end
-
-    UI -->|"SSE Stream / REST (JWT or X-Org-Slug)"| Gateway
-    VoiceUI -->|"Audio <= 10MB (.webm/.wav/.mp3)"| VoiceAPI
-
-    subgraph API["FastAPI Multi-Tenant Gateway & FinOps"]
-        Gateway["Tenant Context Resolver: JWT > X-Org-Slug > org_nexus"]
-        FinOps["Token FinOps Tracker: quota:{org_id}:{date}, TTFT ms, USD"]
-        VoiceAPI["POST /api/voice/transcribe: Groq Whisper whisper-large-v3-turbo"]
-        IngestAPI["POST /api/ingest/upload -> HTTP 202 Async Worker"]
-    end
-
-    Gateway --> FinOps
-    FinOps --> Guardrail
-
-    subgraph Orchestrator["4-Branch LangGraph Orchestrator"]
-        Guardrail["PII Scrubber + Groq Intent Router"]
-        Cache{"Redis Semantic Cache: semcache:{org_id}:*"}
-
-        Guardrail -->|"Branch 1: prompt_injection"| Refusal["Safe Refusal Node"]
-        Guardrail -->|"Branch 2: escalation_hitl"| HITL["HITL Supervisor Pause (Same-Org RBAC)"]
-        Guardrail -->|"Branch 3: live_order_tool"| OrderDB["Partitioned SQLite: orders & upload_{org_id}_*"]
-        Guardrail -->|"Branch 4: safe_rag"| Cache
-
-        Cache -->|"HIT (< 15ms, $0.00)"| StreamOut["SSE Stream + done (ttft_ms, query_cost_usd)"]
-        Cache -->|"MISS"| Hybrid["ChromaDB + per-org BM25 RRF k=60"]
-        Hybrid --> FlashRank["FlashRank Reranker (or SHED_RERANK Top-2)"]
-        FlashRank --> CRAG{"CRAG Relevance Grader"}
-        CRAG -->|"Irrelevant (Max 1 Retry)"| Rewrite["Query Reformulation"]
-        Rewrite --> Hybrid
-        CRAG -->|"Relevant"| CB{"3-State Circuit Breaker"}
-        CB -->|"CLOSED / HALF_OPEN"| GroqLLM["Groq Llama 3.3 Generator"]
-        CB -->|"OPEN (3 Failures)"| Fallback["EXTRACTIVE_FALLBACK: Top-2 Grounded Snippets"]
-    end
-
-    GroqLLM --> StreamOut
-    Fallback --> StreamOut
-    Refusal --> StreamOut
-    OrderDB --> StreamOut
-    HITL --> StreamOut
-    StreamOut --> Langfuse["Langfuse Cloud Observability"]
-```
-
----
-
-## Built for Reality, Not Hype (Engineering Trade-Offs)
-
-- **~300 MB RAM ONNX Optimization:** Standard `sentence-transformers` pulls multi-gigabyte PyTorch and CUDA binaries (~1.2 GB RSS), causing immediate `OOMKilled` (`Exit Code 137`) crashes on 512 MB cloud tiers. Compiling `fastembed` (`all-MiniLM-L6-v2`) on C++ ONNX Runtime and isolating offline Ragas dependencies into `requirements-eval.txt` keeps resident memory around `~300 MB` with exact 384-dim vector parity.
-- **Software Tests vs. AI Quality Gates:** The **103-test `pytest` suite** verifies deterministic software contracts (multi-tenant isolation, Argon2id/JWT auth, sliding-window `429` limits, circuit breaker state transitions, `HTTP 202` async ingestion, and Whisper audio validation). Separately, **`eval/run_eval.py`** acts as the quantitative AI Quality Gate across 18 multi-tenant cases—measuring offline `Context Recall@4`, route accuracy, and `0.0%` cross-tenant leakage, plus `--live` structured **LLM-as-a-Judge Faithfulness** (`FaithfulnessJudgment`).
+- **ONNX `~300 MB` RAM Optimization:** Standard `sentence-transformers` pulls multi-gigabyte PyTorch and CUDA binaries (~1.2 GB RSS), causing immediate `OOMKilled` (`Exit Code 137`) crashes on 512 MB cloud tiers. Compiling `fastembed` (`all-MiniLM-L6-v2`) on C++ ONNX Runtime and isolating offline Ragas dependencies into `requirements-eval.txt` keeps resident memory around `~300 MB` with exact 384-dim vector parity.
+- **Software Tests vs. Golden-Set AI Evaluation:** The **103-test `pytest` suite** verifies deterministic software contracts (multi-tenant isolation, Argon2id/JWT auth, sliding-window `429` limits, circuit breaker transitions, `HTTP 202` async ingestion, and Whisper audio validation). Separately, **`eval/run_eval.py`** acts as the quantitative AI Quality Gate across 18 multi-tenant cases—measuring offline `Context Recall@4`, route accuracy, and `0.0%` cross-tenant leakage, plus `--live` structured **LLM-as-a-Judge Faithfulness** (`FaithfulnessJudgment`).
 - **Horizontal Scale Path:** Embedded ChromaDB + SQLite is intentionally chosen for zero-ops single-node isolation and deterministic local verification. Because retrieval and persistence are encapsulated behind `HybridRetriever`, `order_db.py`, and `SemanticCache`, scaling to 50+ concurrent enterprise tenants cleanly migrates vector + full-text search to **PostgreSQL (`pgvector` + `tsvector` with Row-Level Security)** and offloads `HTTP 202` ingestion tasks to **Redis Streams** workers.
 
 ---
@@ -179,12 +189,12 @@ flowchart TD
 
 | Dark Control Plane & Live Inspector | StateGraph Topology Visualizer |
 | :---: | :---: |
-| [![Dark Control Plane](docs/control-plane-dark.png)](docs/control-plane-dark.png) | [![StateGraph Inspector](docs/stategraph-inspector.png)](docs/stategraph-inspector.png) |
+| [![Dark Control Plane](docs/screenshots/control-plane-dark.png)](docs/screenshots/control-plane-dark.png) | [![StateGraph Inspector](docs/screenshots/stategraph-inspector.png)](docs/screenshots/stategraph-inspector.png) |
 | **Adaptive Dark Control Plane** — Live SSE stage strip, FlashRank top-4 scores, TTFT/USD FinOps rail, and Voice I/O controls. | **4-Branch LangGraph Visualizer** — Interactive `@xyflow/react` topology showing Guardrails, Order Tool, CRAG loop, and HITL pause. |
 
 | Multi-Tenant Workspace Isolation | Light Enterprise Control Plane |
 | :---: | :---: |
-| [![Multi-Tenant Workspace](docs/multi-tenant-workspace.png)](docs/multi-tenant-workspace.png) | [![Light Control Plane](docs/control-plane-light.png)](docs/control-plane-light.png) |
+| [![Multi-Tenant Workspace](docs/screenshots/multi-tenant-workspace.png)](docs/screenshots/multi-tenant-workspace.png) | [![Light Control Plane](docs/screenshots/control-plane-light.png)](docs/screenshots/control-plane-light.png) |
 | **Multi-Tenant Workspace Switcher** — Isolated `Nexus`, `Amazon`, `Flipkart`, and self-registered org contexts with scoped presets. | **Light Enterprise View** — Stripe & Tata Neu-inspired glassmorphic surfaces, async upload modal, and 1-Click RBAC login. |
 
 ---
@@ -320,8 +330,8 @@ RAG_PROJECT/
 │   ├── latest_report.json     # Latest evaluation report served at GET /api/eval/summary
 │   └── run_eval.py            # Offline Recall@4 & --live LLM-as-a-Judge Faithfulness runner
 ├── tests/                     # 103 pytest unit & integration tests across 11 test modules
-├── frontend/                  # React 18 + Vite + Tailwind + Framer Motion + @xyflow/react UI
-└── docs/                      # Architecture diagram & control plane screenshots
+├── frontend/                  # React 19 + Vite + Tailwind + Framer Motion + @xyflow/react UI
+└── docs/screenshots/          # Control plane & StateGraph showcase screenshots
 ```
 
 ---
