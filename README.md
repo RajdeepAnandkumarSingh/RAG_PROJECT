@@ -11,7 +11,7 @@ app_port: 7860
 
 # NEXUS RAG — Enterprise Multi-Tenant Agentic Control Plane
 
-**A production-grade, tenant-isolated Agentic RAG control plane combining Hybrid RRF retrieval, Corrective RAG self-correction, 3-state circuit breaking, FinOps TTFT/USD telemetry, and two-way Voice I/O inside a ~300 MB ONNX footprint.**
+**Nexus RAG is a multi-tenant AI customer support engine that isolates every organization's documents, order records, and semantic cache behind strict `org_id` boundaries. It pairs hybrid vector-plus-keyword retrieval with Corrective RAG self-reflection, 3-state circuit breaking, live TTFT/USD FinOps telemetry, and two-way Voice I/O inside a ~300 MB ONNX container.**
 
 <p>
   <a href="https://nexus-rag-control-plane.vercel.app"><img src="https://img.shields.io/badge/Live%20Control%20Plane-Vercel%20Edge-000000?style=for-the-badge&logo=vercel&logoColor=white" alt="Live Control Plane" /></a>
@@ -22,33 +22,92 @@ app_port: 7860
 </p>
 
 <p>
-  <a href="https://nexus-rag-control-plane.vercel.app">Live Demo</a> &middot;
+  <a href="#the-problem">The Problem</a> &middot;
   <a href="#architecture">Architecture</a> &middot;
+  <a href="#theoretical-foundations">Theoretical Foundations</a> &middot;
   <a href="#visual-tour">Visual Tour</a> &middot;
   <a href="#evaluation">Evaluation</a> &middot;
   <a href="#quickstart">Quickstart</a>
 </p>
 
-![Nexus RAG Control Plane](docs/control-plane-dark.png)
+![Nexus RAG Architecture](docs/architecture-diagram.png)
 
 </div>
 
 > [!NOTE]
-> **Render Free-Tier Cold Start**: The public demo backend runs on Render's 512 MB free tier and sleeps after 15 minutes of inactivity. The first request after spin-down takes ~40–50 seconds while the container boots ONNX Runtime and warms ChromaDB + per-tenant BM25 indices; subsequent requests run in `<850 ms` (or `<15 ms` on Redis semantic cache hits).
+> **Render Free-Tier Cold Start**: The hosted demo backend runs on Render's 512 MB free tier and sleeps after 15 minutes of inactivity. The first request after spin-down takes ~40–50 seconds while the container boots ONNX Runtime and warms ChromaDB + per-tenant BM25 indices; subsequent requests execute in `<850 ms` (or `<15 ms` on Redis semantic cache hits).
 
 ---
 
-## Naive RAG vs. Nexus RAG Control Plane
+<a id="the-problem"></a>
 
-| Dimension | Naive RAG Prototype | Nexus RAG Control Plane |
+## Why Nexus RAG Exists
+
+Most "tutorial RAG" demos break the moment they leave a developer's laptop. When deployed for real businesses serving multiple customers or internal departments, linear vector-search chains suffer from five structural failure modes:
+
+1. **Cross-Tenant Data Leaks:** Dumping every organization's documents into a single shared vector index risks exposing Company A's private return policies or order records to Company B whenever semantic similarity overlaps.
+2. **Semantic Blindness on Exact Identifiers:** Dense vector embeddings capture broad conceptual meaning ("refund policy") but frequently fail on exact order numbers (`#7721`), SKUs, and policy codes that carry zero semantic neighborhood.
+3. **Confident Hallucinations on Weak Context:** Standard linear RAG chains force an LLM to synthesize an answer even when retrieved chunks are off-topic—producing fluent, high-confidence fabrications.
+4. **Unbounded Latency & Token Burn:** Sending every repetitive customer question through embedding, reranking, and 70B/120B LLM generation wastes budget and leaves operators blind to Time-to-First-Token (`ttft_ms`) and per-query USD cost.
+5. **Fragile Upstream Dependencies:** When an external LLM provider returns `HTTP 429` rate limits or times out under load, naive RAG pipelines crash the user session with an unhandled `HTTP 500`.
+
+### Naive RAG Prototype vs. Nexus RAG Control Plane
+
+| Failure Mode / Dimension | Naive RAG Prototype | Nexus RAG Control Plane |
 | :--- | :--- | :--- |
-| **Multi-Tenancy** | Single shared index; cross-customer data leakage risk | **4-layer `org_id` isolation**: ChromaDB `where` filters, per-org `data/bm25/{org_id}.pkl`, composite SQLite keys + `upload_{org_id}_*` tables, and `semcache:{org_id}:*` |
-| **Hybrid Retrieval** | Dense-only top-$k$ vector similarity | **ChromaDB + per-org BM25Okapi** fused via **RRF (`k=60`)**, neural **FlashRank** cross-encoder reranking, and deterministic **SQLite** structured order lookups |
-| **Hallucination Defense** | Single-shot prompt generation on noisy chunks | **CRAG relevance grading** with bounded query reformulation plus **top-2 grounded `EXTRACTIVE_FALLBACK`** when upstream LLMs degrade |
-| **Resilience** | Unhandled `500` errors on LLM timeouts or traffic spikes | **3-state Circuit Breaker (`CLOSED` / `OPEN` / `HALF_OPEN`)** + **Degradation Ladder (`FULL` -> `SHED_RERANK` -> `EXTRACTIVE_FALLBACK`)** |
-| **FinOps & Observability** | Blind token spend and opaque latency | **Live `ttft_ms`**, per-query **USD cost** (`$0.59/1M` prompt, `$0.79/1M` completion), **Redis daily token quotas (`HTTP 429`)**, and **Langfuse** tracing |
-| **Async Write-Path** | Synchronous upload endpoints blocking the event loop | **Non-blocking `HTTP 202` ingestion worker** (`asyncio.create_task`) with tenant-scoped `GET /api/ingest/status/{job_id}` polling |
-| **AI Quality Gate** | Ad-hoc manual prompt checking | **18-case multi-tenant Golden-Set Harness (`eval/run_eval.py`)** measuring offline `Recall@4` and `--live` **LLM-as-a-Judge Faithfulness** |
+| **Multi-Tenancy** | Single shared index; UI-only filtering | **4-layer `org_id` isolation**: ChromaDB `where={"org_id": org_id}`, per-org `data/bm25/{org_id}.pkl`, composite SQLite keys + `upload_{org_id}_*` tables, and `semcache:{org_id}:*` |
+| **Hybrid Retrieval** | Dense-only top-$k$ cosine search | **ChromaDB + per-org BM25Okapi** fused via **RRF (`k=60`)**, **FlashRank** cross-encoder reranking, and deterministic **SQLite** order lookups |
+| **Hallucination Defense** | Single-shot generation regardless of chunk quality | **CRAG relevance grading** with bounded query reformulation (`max_retries=1`) plus **top-2 grounded `EXTRACTIVE_FALLBACK`** when upstream LLMs fail |
+| **Resilience** | Unhandled `500` errors on upstream outages or spikes | **3-state Circuit Breaker (`CLOSED` / `OPEN` / `HALF_OPEN`)** + **Degradation Ladder (`FULL` -> `SHED_RERANK` -> `EXTRACTIVE_FALLBACK`)** |
+| **FinOps & Observability** | No cost tracking, no cache, no latency breakdown | **Live `ttft_ms`**, per-query **USD spend** (`$0.59/1M` prompt, `$0.79/1M` completion), **Redis daily token quotas (`HTTP 429`)**, and **Langfuse** traces |
+| **Async Write-Path** | Synchronous uploads blocking FastAPI workers | **Non-blocking `HTTP 202` ingestion worker** (`asyncio.create_task`) with tenant-scoped `GET /api/ingest/status/{job_id}` polling |
+| **AI Quality Gate** | Manual spot-checking in a notebook | **18-case Golden-Set Harness (`eval/run_eval.py`)** measuring offline `Recall@4` / zero leakage and `--live` **LLM-as-a-Judge Faithfulness** |
+
+---
+
+<a id="theoretical-foundations"></a>
+
+## How It Works Under the Hood (Theoretical Foundations)
+
+### 1. Hybrid Retrieval & Reciprocal Rank Fusion (`RRF, k=60`)
+
+Dense bi-encoder embeddings (`all-MiniLM-L6-v2`) map queries and documents into a continuous 384-dimensional vector space, excelling at **semantic recall** (e.g., matching *"can I send back a broken laptop?"* to *"damaged electronics return policy"*). However, dense vectors struggle with **exact lexical precision** on rare identifiers (`#7721`, `SKU-904`, `Ekart`). Conversely, **BM25Okapi** computes exact TF-IDF term-frequency saturation and inverse document frequency, excelling on exact tokens while missing synonyms.
+
+Rather than calibrating brittle linear weights between incompatible cosine similarities and unbounded BM25 scores, Nexus RAG fuses both candidate lists (`top-15` dense + `top-15` sparse) using **Reciprocal Rank Fusion (RRF)**:
+
+$$RRF(d) = \sum_{r \in \{\text{dense}, \text{bm25}\}} \frac{1}{60 + \text{rank}_r(d)}$$
+
+**Why $k = 60$?** The smoothing constant $k=60$ dampens the dominance of an outlier rank-1 match from a single retriever while strongly rewarding **multi-retriever consensus**—documents ranked well by *both* ChromaDB and BM25 naturally float to the top without score normalization hacks.
+
+### 2. Two-Stage Retrieval: Bi-Encoder + Cross-Encoder Reranking (`FlashRank`)
+
+Running a cross-attention transformer over an entire corpus is computationally prohibitive ($O(N)$ forward passes per query). Nexus RAG separates retrieval into two mathematically complementary stages:
+
+1. **Stage 1 — Bi-Encoder Candidate Generation ($O(1)$ / Sub-Millisecond):** Document vectors are precomputed once at ingestion time via quantized ONNX `all-MiniLM-L6-v2` and indexed in ChromaDB alongside per-org BM25 pickles.
+2. **Stage 2 — Cross-Encoder Reranking (`ms-marco-MiniLM-L-12-v2`):** FlashRank concatenates `[CLS] query [SEP] chunk [SEP]` for the fused candidates and performs **full token-level self-attention** across query and document terms simultaneously, outputting calibrated relevance logits for the top 4 chunks.
+
+### 3. Corrective RAG (`CRAG`) & Cyclic `StateGraph` Orchestration
+
+A linear RAG pipeline cannot recover when retrieval returns weak context. Nexus RAG models orchestration as a **cyclic LangGraph `StateGraph`** with 4 deterministic branches and a bounded self-correction loop:
+
+- **Guardrail & PII Scrubber (`guardrail_and_router`):** Regex-scrubs emails, phone numbers, and card numbers before external LLM calls, then routes into `prompt_injection` (`safe_refusal`), `escalation_hitl` (`human_review_node`), `live_order_tool` (direct SQLite B-tree lookup for `#7721`), or `safe_rag`.
+- **CRAG Self-Correction Loop:** `grade_documents_node` uses structured Pydantic output (`GradeResult`) to verify chunk relevance *before* generation. If irrelevant and `retry_count < policy["max_retries"]` (`1` under `FULL` load), `rewrite_query` reformulates the query and loops back to `retrieve` (up to 2 total retrieval passes) before escalating to `human_review_node` (`HITL`) if evidence remains insufficient.
+- **Human-in-the-Loop (`HITL`) Checkpoints:** High-liability triggers (legal threats, fraud disputes, or exhausted CRAG retries) pause execution cleanly via LangGraph checkpoints and require a same-org `Supervisor` JWT on `POST /api/chat/resume` (`HTTP 403` on cross-tenant attempts).
+
+### 4. 4-Layer Defense-in-Depth Multi-Tenancy (`org_id`)
+
+UI-level filtering is never enough to prevent cross-tenant leakage. Nexus RAG resolves `org_id` at the FastAPI dependency boundary (enforcing strict precedence: authenticated `JWT org_id` > `X-Org-Slug` header > `org_nexus`) and enforces isolation independently at all four storage layers:
+
+1. **ChromaDB Metadata Predicates:** Every retrieval query injects `where={"org_id": org_id}`.
+2. **Physically Isolated BM25 Pickles:** Sparse keyword corpora are stored and loaded per tenant at `data/bm25/{org_id}.pkl`.
+3. **Partitioned SQLite Schema:** `orders` and `users` enforce composite keys scoped by `org_id`, and uploaded CSV/XLSX sheets are materialized into org-prefixed tables (`upload_{org_id}_{table_name}`).
+4. **Namespaced Redis Keys:** Semantic cache entries (`semcache:{org_id}:{hash}`) and HITL escalation records are strictly tenant-scoped; uploading a file invalidates only that organization's cache keys.
+
+### 5. Distributed Resilience (`CircuitBreaker` & `GracefulDegradation`) & FinOps
+
+- **3-State Circuit Breaker (`CLOSED` -> `OPEN` -> `HALF_OPEN`):** Trips `OPEN` after 3 consecutive upstream Groq failures (30-second cooldown) and tests recovery via `HALF_OPEN`. While `OPEN`, `grade_documents_node` and `generate_node` bypass Groq entirely and return top-2 grounded excerpts (`EXTRACTIVE_FALLBACK`, `degraded_mode=True`).
+- **Progressive Load Shedding:** `GracefulDegradationController` monitors concurrent inflight requests. At `>= 6` concurrent requests (`SHED_RERANK`), it skips FlashRank reranking, caps `top_k=2`, and sets `max_retries=0` to protect tail latency.
+- **Semantic Cache & FinOps:** Queries hitting `semcache:{org_id}:*` at cosine similarity `>= 0.92` bypass retrieval and LLM inference (`<15 ms`, `$0.00` token spend). Every request records `ttft_ms`, daily quota usage (`quota:{org_id}:{YYYY-MM-DD}`, enforcing `HTTP 429` + `Retry-After`), and estimated USD cost using Groq Llama 3.3 70B rates (`$0.59 / 1M` prompt, `$0.79 / 1M` completion).
 
 ---
 
@@ -106,12 +165,11 @@ flowchart TD
 
 ---
 
-## Core Engineering Pillars
+## Built for Reality, Not Hype (Engineering Trade-Offs)
 
-- **~300 MB ONNX Runtime Optimization**: Replaces multi-gigabyte PyTorch/CUDA stacks with quantized `fastembed` (`all-MiniLM-L6-v2`, 384 dims) on ONNX Runtime C++ and decouples offline Ragas packages into `requirements-eval.txt`—cutting resident RAM by ~73% (`~1.2 GB` -> `~300 MB`) and container size by ~77% (`~3.8 GB` -> `~850 MB`).
-- **4-Layer Multi-Tenant Isolation**: Enforces strict `org_id` boundaries across ChromaDB metadata filters, per-org BM25 pickles (`data/bm25/{org_id}.pkl`), partitioned SQLite tables (`orders`, `users`, `upload_{org_id}_*`), and namespaced Redis keys (`semcache:{org_id}:*`, `quota:{org_id}:{YYYY-MM-DD}`). Cross-tenant HITL overrides return `HTTP 403`.
-- **Self-Healing Resilience & FinOps**: Combines a 3-state Circuit Breaker (`CLOSED` -> `OPEN` -> `HALF_OPEN`) with a concurrent load-shedding ladder (`FULL` -> `SHED_RERANK` at `>= 6` inflight requests -> `EXTRACTIVE_FALLBACK`), live Time-To-First-Token (`ttft_ms`) telemetry, and per-tenant USD spend tracking (`$0.59/1M` prompt, `$0.79/1M` completion).
-- **Non-Blocking Async Ingestion & Two-Way Voice**: Processes `.pdf`, `.xlsx`, `.xls`, `.csv`, `.md`, and `.txt` uploads via an `HTTP 202` background worker (`GET /api/ingest/status/{job_id}`), and pairs browser Web Speech STT/TTS with an async `POST /api/voice/transcribe` Groq Whisper (`whisper-large-v3-turbo`) fallback.
+- **~300 MB RAM ONNX Optimization:** Standard `sentence-transformers` pulls multi-gigabyte PyTorch and CUDA binaries (~1.2 GB RSS), causing immediate `OOMKilled` (`Exit Code 137`) crashes on 512 MB cloud tiers. Compiling `fastembed` (`all-MiniLM-L6-v2`) on C++ ONNX Runtime and isolating offline Ragas dependencies into `requirements-eval.txt` keeps resident memory around `~300 MB` with exact 384-dim vector parity.
+- **Software Tests vs. AI Quality Gates:** The **103-test `pytest` suite** verifies deterministic software contracts (multi-tenant isolation, Argon2id/JWT auth, sliding-window `429` limits, circuit breaker state transitions, `HTTP 202` async ingestion, and Whisper audio validation). Separately, **`eval/run_eval.py`** acts as the quantitative AI Quality Gate across 18 multi-tenant cases—measuring offline `Context Recall@4`, route accuracy, and `0.0%` cross-tenant leakage, plus `--live` structured **LLM-as-a-Judge Faithfulness** (`FaithfulnessJudgment`).
+- **Horizontal Scale Path:** Embedded ChromaDB + SQLite is intentionally chosen for zero-ops single-node isolation and deterministic local verification. Because retrieval and persistence are encapsulated behind `HybridRetriever`, `order_db.py`, and `SemanticCache`, scaling to 50+ concurrent enterprise tenants cleanly migrates vector + full-text search to **PostgreSQL (`pgvector` + `tsvector` with Row-Level Security)** and offloads `HTTP 202` ingestion tasks to **Redis Streams** workers.
 
 ---
 
@@ -263,7 +321,7 @@ RAG_PROJECT/
 │   └── run_eval.py            # Offline Recall@4 & --live LLM-as-a-Judge Faithfulness runner
 ├── tests/                     # 103 pytest unit & integration tests across 11 test modules
 ├── frontend/                  # React 18 + Vite + Tailwind + Framer Motion + @xyflow/react UI
-└── docs/                      # Control plane & StateGraph showcase screenshots
+└── docs/                      # Architecture diagram & control plane screenshots
 ```
 
 ---
