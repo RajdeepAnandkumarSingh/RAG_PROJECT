@@ -236,12 +236,15 @@ function NexusControlPlane() {
     groq_model: "openai/gpt-oss-120b",
     circuit_breaker: { state: "CLOSED", failure_count: 0, cooldown_remaining_s: 0.0 },
     degradation_tier: "FULL",
+    ttft_ms: null,
     tenant_quota: {
       org_id: "org_nexus",
       tokens_used: 0,
       daily_limit: 50000,
       remaining: 50000,
       utilization_pct: 0.0,
+      estimated_cost_usd: 0.0,
+      avg_cost_per_query_usd: 0.0,
     },
   });
   const [evalSummary, setEvalSummary] = useState(null);
@@ -684,7 +687,15 @@ function NexusControlPlane() {
           else if (eventName === "done" || dataJson.event === "done") {
             const isDegraded = Boolean(dataJson.degraded_mode);
             const tokensUsed = dataJson.tokens_used;
-            if (isDegraded || tokensUsed !== undefined) {
+            const ttftMs = dataJson.ttft_ms;
+            const queryCostUsd = dataJson.query_cost_usd;
+            if (ttftMs !== undefined && ttftMs !== null) {
+              setTelemetry(prev => ({
+                ...prev,
+                ttft_ms: ttftMs,
+              }));
+            }
+            if (isDegraded || tokensUsed !== undefined || ttftMs !== undefined || queryCostUsd !== undefined) {
               setMessages(prev =>
                 prev.map(m =>
                   m.id === botMsgId
@@ -692,6 +703,8 @@ function NexusControlPlane() {
                         ...m,
                         degraded_mode: Boolean(m.degraded_mode || isDegraded),
                         tokens_used: tokensUsed !== undefined ? tokensUsed : m.tokens_used,
+                        ttft_ms: ttftMs !== undefined ? ttftMs : m.ttft_ms,
+                        query_cost_usd: queryCostUsd !== undefined ? queryCostUsd : m.query_cost_usd,
                       }
                     : m
                 )
@@ -1261,7 +1274,20 @@ function NexusControlPlane() {
                   </div>
                   <div className="flex items-baseline gap-2">
                     <AnimatedCounter
-                      value={telemetry.composite_score || 0.9404}
+                      value={
+                        evalSummary?.overall?.avg_faithfulness != null &&
+                        evalSummary?.overall?.context_recall_at_4 != null
+                          ? Number(
+                              (
+                                (Number(evalSummary.overall.avg_faithfulness) +
+                                  Number(evalSummary.overall.context_recall_at_4)) /
+                                2
+                              ).toFixed(4)
+                            )
+                          : evalSummary?.overall?.context_recall_at_4 ??
+                            telemetry.composite_score ??
+                            0.9404
+                      }
                       decimals={3}
                       className={`text-2xl font-black font-mono tabular-nums ${isDark ? 'text-white' : 'text-[#0A2540]'}`}
                     />
@@ -1270,8 +1296,18 @@ function NexusControlPlane() {
                   <div className={`mt-2.5 pt-2 border-t flex items-center justify-between text-[10px] font-mono tabular-nums ${
                     isDark ? 'border-slate-800 text-slate-400' : 'border-slate-100 text-[#425466]'
                   }`}>
-                    <span>Faithfulness <strong className={isDark ? 'text-slate-200' : 'text-[#0A2540]'}>{(telemetry.faithfulness || 0.9583).toFixed(2)}</strong></span>
-                    <span>Precision <strong className={isDark ? 'text-slate-200' : 'text-[#0A2540]'}>{(telemetry.context_precision || 0.9896).toFixed(2)}</strong></span>
+                    <span>
+                      Faithfulness{' '}
+                      <strong className={isDark ? 'text-slate-200' : 'text-[#0A2540]'}>
+                        {Number(evalSummary?.overall?.avg_faithfulness ?? telemetry.faithfulness ?? 0.9583).toFixed(2)}
+                      </strong>
+                    </span>
+                    <span>
+                      Recall@4{' '}
+                      <strong className={isDark ? 'text-slate-200' : 'text-[#0A2540]'}>
+                        {Number(evalSummary?.overall?.context_recall_at_4 ?? telemetry.context_precision ?? 0.9896).toFixed(2)}
+                      </strong>
+                    </span>
                   </div>
                 </div>
 

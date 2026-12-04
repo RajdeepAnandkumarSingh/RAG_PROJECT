@@ -222,22 +222,45 @@ class GracefulDegradationController:
         )
 
 
+GROQ_PROMPT_COST_PER_M_USD = 0.59
+GROQ_COMPLETION_COST_PER_M_USD = 0.79
+
+
+def compute_groq_cost_usd(prompt_tokens: int = 0, completion_tokens: int = 0) -> float:
+    """Computes estimated USD cost using Groq Llama 3.3 70B token rates."""
+    p_tok = max(0, int(prompt_tokens or 0))
+    c_tok = max(0, int(completion_tokens or 0))
+    cost = (p_tok / 1_000_000.0) * GROQ_PROMPT_COST_PER_M_USD + (
+        c_tok / 1_000_000.0
+    ) * GROQ_COMPLETION_COST_PER_M_USD
+    return round(cost, 6)
+
+
 class TenantTokenQuotaTracker:
     """
     Per-Tenant FinOps tracker enforcing daily prompt + completion token limits
     using Redis (`quota:{org_id}:{YYYY-MM-DD}`) with thread-safe in-memory fallback.
+    Also tracks estimated Groq USD spend and latest TTFT per organization.
     """
 
     def __init__(self, daily_limit: Optional[int] = None) -> None:
         self._explicit_limit = daily_limit
         self._lock = threading.Lock()
         self._memory_usage: Dict[str, int] = {}
+        self._memory_prompt_usage: Dict[str, int] = {}
+        self._memory_completion_usage: Dict[str, int] = {}
+        self._memory_query_counts: Dict[str, int] = {}
+        self._last_ttft_ms: Dict[str, float] = {}
         self._redis_unavailable_until: float = 0.0
 
     def reset(self) -> None:
         """Clears in-memory token counters (useful for tests)."""
         with self._lock:
             self._memory_usage.clear()
+            self._memory_prompt_usage.clear()
+            self._memory_completion_usage.clear()
+            self._memory_query_counts.clear()
+            self._last_ttft_ms.clear()
             self._redis_unavailable_until = 0.0
 
     def get_daily_limit(self) -> int:
@@ -301,8 +324,20 @@ class TenantTokenQuotaTracker:
             self._redis_unavailable_until = time.time() + 30.0
             return None
 
+    def record_ttft(self, org_id: str, ttft_ms: float) -> None:
+        """Records the latest Time-To-First-Token (ms) for an organization."""
+        resolved_org = (org_id or "org_nexus").strip() or "org_nexus"
+        with self._lock:
+            self._last_ttft_ms[resolved_org] = round(max(0.0, float(ttft_ms)), 2)
+
+    def get_last_ttft(self, org_id: str = "org_nexus") -> Optional[float]:
+        """Returns the latest recorded Time-To-First-Token (ms) for an organization."""
+        resolved_org = (org_id or "org_nexus").strip() or "org_nexus"
+        with self._lock:
+            return self._last_ttft_ms.get(resolved_org)
+
     async def get_quota_summary(self, org_id: str = "org_nexus") -> Dict[str, Any]:
-        """Returns { org_id, tokens_used, daily_limit, remaining, utilization_pct }."""
+        """Returns { org_id, tokens_used, daily_limit, remaining, utilization_pct, estimated_cost_usd, avg_cost_per_query_usd }."""
         resolved_org = (org_id or "org_nexus").strip() or "org_nexus"
         redis_key = self._quota_key(resolved_org)
         daily_limit = self.get_daily_limit()
@@ -314,6 +349,25 @@ class TenantTokenQuotaTracker:
             with self._lock:
                 tokens_used = max(0, self._memory_usage.get(redis_key, 0))
 
+        with self._lock:
+            prompt_tok = max(0, self._memory_prompt_usage.get(redis_key, 0))
+            comp_tok = max(0, self._memory_completion_usage.get(redis_key, 0))
+            query_count = max(0, self._memory_query_counts.get(redis_key, 0))
+
+        if prompt_tok == 0 and comp_tok == 0 and tokens_used > 0:
+            est_prompt = int(tokens_used * 0.7)
+            est_comp = tokens_used - est_prompt
+            estimated_cost_usd = compute_groq_cost_usd(est_prompt, est_comp)
+        else:
+            estimated_cost_usd = compute_groq_cost_usd(prompt_tok, comp_tok)
+
+        if query_count > 0:
+            avg_cost_per_query_usd = round(estimated_cost_usd / query_count, 6)
+        elif tokens_used > 0:
+            avg_cost_per_query_usd = estimated_cost_usd
+        else:
+            avg_cost_per_query_usd = 0.0
+
         remaining = max(0, daily_limit - tokens_used)
         utilization_pct = round(min(100.0, (tokens_used / daily_limit) * 100.0), 2) if daily_limit > 0 else 100.0
         return {
@@ -322,6 +376,8 @@ class TenantTokenQuotaTracker:
             "daily_limit": daily_limit,
             "remaining": remaining,
             "utilization_pct": utilization_pct,
+            "estimated_cost_usd": estimated_cost_usd,
+            "avg_cost_per_query_usd": avg_cost_per_query_usd,
         }
 
     async def check_quota(self, org_id: str = "org_nexus") -> Dict[str, Any]:
@@ -348,13 +404,20 @@ class TenantTokenQuotaTracker:
         prompt_tokens: int = 0,
         completion_tokens: int = 0,
     ) -> int:
-        """Records prompt + completion token consumption for an organization."""
-        delta = max(0, int(prompt_tokens or 0)) + max(0, int(completion_tokens or 0))
+        """Records prompt + completion token consumption and query count for an organization."""
+        p_tok = max(0, int(prompt_tokens or 0))
+        c_tok = max(0, int(completion_tokens or 0))
+        delta = p_tok + c_tok
         if delta <= 0:
             return 0
 
         resolved_org = (org_id or "org_nexus").strip() or "org_nexus"
         redis_key = self._quota_key(resolved_org)
+
+        with self._lock:
+            self._memory_prompt_usage[redis_key] = self._memory_prompt_usage.get(redis_key, 0) + p_tok
+            self._memory_completion_usage[redis_key] = self._memory_completion_usage.get(redis_key, 0) + c_tok
+            self._memory_query_counts[redis_key] = self._memory_query_counts.get(redis_key, 0) + 1
 
         redis_total = await self._incr_redis_usage(redis_key, delta)
         if redis_total is not None:

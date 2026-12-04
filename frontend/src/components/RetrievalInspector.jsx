@@ -171,6 +171,8 @@ export default function RetrievalInspector({
   const quota = telemetry?.tenant_quota || {};
   const tokensUsed = Number(quota.tokens_used ?? 0);
   const dailyLimit = Math.max(1, Number(quota.daily_limit ?? 50000));
+  const estimatedCostUsd = Number(quota.estimated_cost_usd ?? 0);
+  const ttftMs = telemetry?.ttft_ms != null ? Math.round(Number(telemetry.ttft_ms)) : null;
   const utilizationPct = Math.min(
     100,
     Math.max(
@@ -190,6 +192,10 @@ export default function RetrievalInspector({
   const overallEval = evalSummary?.overall || {};
   const recallPct = (Number(overallEval.context_recall_at_4 ?? 0.9444) * 100).toFixed(1);
   const p95Ms = Math.round(Number(overallEval.p95_latency_ms ?? 118));
+  const faithfulnessPct =
+    overallEval.avg_faithfulness != null
+      ? (Number(overallEval.avg_faithfulness) * 100).toFixed(1)
+      : null;
 
   return (
     <motion.aside
@@ -627,13 +633,21 @@ export default function RetrievalInspector({
                 <span>{tokensUsed.toLocaleString()} used</span>
                 <span>{dailyLimit.toLocaleString()} daily limit</span>
               </div>
+              <div className={`pt-1.5 mt-1 border-t flex items-center justify-between font-mono tabular-nums text-[9px] ${isDark ? 'border-slate-800 text-slate-400' : 'border-slate-200/80 text-[#425466]'}`}>
+                <span>
+                  Est. Spend <strong className={isDark ? 'text-slate-200' : 'text-[#0A2540]'}>${estimatedCostUsd.toFixed(4)}</strong>
+                </span>
+                <span>
+                  TTFT <strong className={isDark ? 'text-cyan-300' : 'text-[#533AFD]'}>{ttftMs !== null ? `${ttftMs}ms` : '—'}</strong>
+                </span>
+              </div>
             </div>
 
             {/* Golden Eval Benchmark */}
             <div className="flex items-center justify-between pt-0.5">
               <span className={isDark ? 'text-slate-400' : 'text-[#425466]'}>Golden Eval Benchmark</span>
               <span className="font-mono tabular-nums text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
-                Recall@4 {recallPct}% · p95 {p95Ms}ms
+                {faithfulnessPct !== null ? `Faith ${faithfulnessPct}% · ` : ''}Recall@4 {recallPct}% · p95 {p95Ms}ms
               </span>
             </div>
           </div>

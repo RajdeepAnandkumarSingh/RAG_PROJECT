@@ -354,6 +354,8 @@ async def test_token_quota_tracker_isolates_orgs_and_uses_redis_key(monkeypatch:
             "daily_limit": 1000,
             "remaining": 0,
             "utilization_pct": 100.0,
+            "estimated_cost_usd": 0.00067,
+            "avg_cost_per_query_usd": 0.00067,
         }
         assert fkt_summary == {
             "org_id": "org_flipkart",
@@ -361,6 +363,8 @@ async def test_token_quota_tracker_isolates_orgs_and_uses_redis_key(monkeypatch:
             "daily_limit": 1000,
             "remaining": 800,
             "utilization_pct": 20.0,
+            "estimated_cost_usd": 0.000128,
+            "avg_cost_per_query_usd": 0.000128,
         }
 
         # Amazon is blocked with 429 + Retry-After, Flipkart remains allowed

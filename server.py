@@ -29,6 +29,7 @@ from utils.semantic_cache import get_semantic_cache
 from utils.hybrid_retriever import get_bm25_path
 from utils.order_db import init_orders_table
 from utils.resilience import (
+    compute_groq_cost_usd,
     get_circuit_breaker,
     get_degradation_controller,
     get_quota_tracker,
@@ -335,6 +336,10 @@ class TelemetryResponse(BaseModel):
         description="Upstream LLM Circuit Breaker state",
     )
     degradation_tier: str = Field(default="FULL", description="Active graceful degradation tier")
+    ttft_ms: Optional[float] = Field(
+        default=None,
+        description="Latest Time-To-First-Token (ms) for this tenant",
+    )
     tenant_quota: Dict[str, Any] = Field(
         default_factory=dict,
         description="Per-tenant FinOps daily token quota summary",
@@ -641,6 +646,7 @@ async def get_telemetry(tenant: Dict[str, str] = Depends(get_tenant_context)):
     data = await asyncio.to_thread(collect_telemetry_stats, org_id)
     data["circuit_breaker"] = get_circuit_breaker().get_state()
     data["degradation_tier"] = get_degradation_controller().get_tier()
+    data["ttft_ms"] = get_quota_tracker().get_last_ttft(org_id)
     data["tenant_quota"] = await get_quota_tracker().get_quota_summary(org_id)
     return TelemetryResponse(**data)
 
@@ -780,6 +786,9 @@ async def chat_stream(
         collected_context = []
         degraded_mode = False
         tokens_used = 0
+        prompt_tokens_total = 0
+        completion_tokens_total = 0
+        ttft_ms: Optional[int] = None
 
         try:
             # 1. Tenant-Isolated Semantic Cache Check (Bypasses retrieval and LLM synthesis on hit)
@@ -832,10 +841,14 @@ async def chat_stream(
                 })
 
                 # Emit completion
+                ttft_ms = cache_latency
+                get_quota_tracker().record_ttft(org_id, ttft_ms)
                 yield format_sse("done", {
                     "thread_id": request.thread_id,
                     "status": "success",
                     "latency_ms": cache_latency,
+                    "ttft_ms": ttft_ms,
+                    "query_cost_usd": 0.0,
                     "degraded_mode": False,
                     "tokens_used": 0,
                 })
@@ -859,6 +872,10 @@ async def chat_stream(
                             degraded_mode = bool(node_out.get("degraded_mode"))
                         if "tokens_used" in node_out:
                             tokens_used = max(tokens_used, int(node_out.get("tokens_used", 0) or 0))
+                        if "prompt_tokens" in node_out:
+                            prompt_tokens_total += max(0, int(node_out.get("prompt_tokens", 0) or 0))
+                        if "completion_tokens" in node_out:
+                            completion_tokens_total += max(0, int(node_out.get("completion_tokens", 0) or 0))
 
                         now = time.perf_counter()
                         node_latency = round((now - t_last) * 1000)
@@ -936,6 +953,9 @@ async def chat_stream(
                             node_degraded = bool(node_out.get("degraded_mode", False))
                             if not needs_esc:
                                 final_response_emitted = True
+                                if ttft_ms is None:
+                                    ttft_ms = round((time.perf_counter() - t_start) * 1000)
+                                    get_quota_tracker().record_ttft(org_id, ttft_ms)
                                 if not node_degraded:
                                     # Asynchronously store non-degraded generated response into semantic cache
                                     asyncio.create_task(cache.set(
@@ -1020,10 +1040,25 @@ async def chat_stream(
                     })
 
             # Stage: done
+            total_latency_ms = round((time.perf_counter() - t_start) * 1000)
+            if ttft_ms is None:
+                ttft_ms = total_latency_ms
+                get_quota_tracker().record_ttft(org_id, ttft_ms)
+
+            if prompt_tokens_total > 0 or completion_tokens_total > 0:
+                query_cost_usd = compute_groq_cost_usd(prompt_tokens_total, completion_tokens_total)
+            elif tokens_used > 0:
+                est_prompt = int(tokens_used * 0.7)
+                query_cost_usd = compute_groq_cost_usd(est_prompt, tokens_used - est_prompt)
+            else:
+                query_cost_usd = 0.0
+
             yield format_sse("done", {
                 "thread_id": request.thread_id,
                 "status": "escalated" if (snapshot and snapshot.next) else "success",
-                "latency_ms": round((time.perf_counter() - t_start) * 1000),
+                "latency_ms": total_latency_ms,
+                "ttft_ms": ttft_ms,
+                "query_cost_usd": query_cost_usd,
                 "degraded_mode": degraded_mode,
                 "tokens_used": tokens_used,
             })

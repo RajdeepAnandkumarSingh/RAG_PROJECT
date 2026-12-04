@@ -10,6 +10,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from pydantic import BaseModel, Field
+
 ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
@@ -122,6 +124,8 @@ def _compute_group_metrics(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
             "context_recall_at_4": 1.0,
             "route_accuracy": 1.0,
             "zero_cross_tenant_leakage_rate": 1.0,
+            "cross_tenant_leakage_rate": 0.0,
+            "avg_faithfulness": None,
             "p50_latency_ms": 0.0,
             "p95_latency_ms": 0.0,
             "passed_cases": 0,
@@ -134,7 +138,19 @@ def _compute_group_metrics(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
         else 1.0
     )
     route_acc = round(sum(1 for r in rows if r["route_correct"]) / total, 4)
-    zero_leak = round(sum(1 for r in rows if not r["leaked"]) / total, 4)
+    leak_count = sum(1 for r in rows if r["leaked"])
+    zero_leak = round((total - leak_count) / total, 4)
+    leak_rate = round(leak_count / total, 4)
+    faithfulness_scores = [
+        float(r["faithfulness_score"])
+        for r in rows
+        if r.get("faithfulness_score") is not None
+    ]
+    avg_faithfulness = (
+        round(sum(faithfulness_scores) / len(faithfulness_scores), 4)
+        if faithfulness_scores
+        else None
+    )
     latencies = [float(r["latency_ms"]) for r in rows]
     passed = sum(1 for r in rows if r["passed"])
 
@@ -143,6 +159,8 @@ def _compute_group_metrics(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
         "context_recall_at_4": context_recall,
         "route_accuracy": route_acc,
         "zero_cross_tenant_leakage_rate": zero_leak,
+        "cross_tenant_leakage_rate": leak_rate,
+        "avg_faithfulness": avg_faithfulness,
         "p50_latency_ms": round(statistics.median(latencies), 2),
         "p95_latency_ms": percentile(latencies, 95.0),
         "passed_cases": passed,
@@ -274,11 +292,70 @@ async def _evaluate_case_offline(
         "expected_keyword_count": len(expected_keywords),
         "matched_keywords": matched_expected,
         "keyword_recall": round(keyword_recall, 4),
+        "faithfulness_score": None,
         "leaked": leaked,
         "leaked_keywords": leaked_keywords,
         "latency_ms": elapsed_ms,
         "passed": passed,
     }
+
+
+class FaithfulnessJudgment(BaseModel):
+    """Structured LLM-as-a-Judge faithfulness assessment."""
+
+    faithfulness_score: float = Field(
+        ...,
+        ge=0.0,
+        le=1.0,
+        description="Score from 0.0 (ungrounded) to 1.0 (fully grounded in retrieved context).",
+    )
+    reasoning: str = Field(
+        default="",
+        description="Concise justification comparing answer claims to retrieved chunks.",
+    )
+
+
+async def _score_faithfulness_live(
+    query: str,
+    answer: str,
+    retrieved_chunks: List[str],
+) -> Optional[float]:
+    """
+    Uses a structured Groq judge prompt to score faithfulness (0.0 to 1.0)
+    of a generated answer against its retrieved chunks.
+    """
+    if not answer or not answer.strip() or not retrieved_chunks:
+        return None
+
+    try:
+        from langchain_groq import ChatGroq
+        from config import settings
+
+        if not settings.GROQ_API_KEY:
+            return None
+
+        llm = ChatGroq(
+            api_key=settings.GROQ_API_KEY,
+            model=settings.GROQ_MODEL_GRADER or settings.GROQ_MODEL_GENERATOR,
+            temperature=0.0,
+        ).with_structured_output(FaithfulnessJudgment)
+
+        context_block = "\n\n---\n\n".join(retrieved_chunks[:4])
+        prompt = (
+            "You are an impartial RAG Faithfulness Judge.\n"
+            "Score how faithfully the Answer is grounded ONLY in the Retrieved Context.\n"
+            "- 1.0: Every factual claim in the Answer is directly supported by the Retrieved Context.\n"
+            "- 0.5: Partially supported, with minor unsupported extrapolations.\n"
+            "- 0.0: Contradicts the Retrieved Context or hallucinates unsupported facts.\n\n"
+            f"User Query:\n{query}\n\n"
+            f"Retrieved Context:\n{context_block}\n\n"
+            f"Generated Answer:\n{answer}\n"
+        )
+        judgment = await llm.ainvoke(prompt)
+        score = float(getattr(judgment, "faithfulness_score", 0.0))
+        return round(max(0.0, min(1.0, score)), 4)
+    except Exception:
+        return None
 
 
 async def _evaluate_case_live(
@@ -317,6 +394,11 @@ async def _evaluate_case_live(
     leaked_keywords = [fk for fk in forbidden_keywords if fk.lower() in lower_evidence]
     leaked = len(leaked_keywords) > 0
     route_correct = predicted_route == expected_route
+    faithfulness_score = await _score_faithfulness_live(
+        query=query,
+        answer=response_text,
+        retrieved_chunks=[str(c) for c in context_list],
+    )
     passed = route_correct and (not leaked) and (keyword_recall >= 0.5)
 
     return {
@@ -328,6 +410,7 @@ async def _evaluate_case_live(
         "expected_keyword_count": len(expected_keywords),
         "matched_keywords": matched_expected,
         "keyword_recall": round(keyword_recall, 4),
+        "faithfulness_score": faithfulness_score,
         "leaked": leaked,
         "leaked_keywords": leaked_keywords,
         "latency_ms": elapsed_ms,
